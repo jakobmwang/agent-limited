@@ -268,7 +268,7 @@
   .answer-copy {
     display: inline-flex; align-items: center; gap: var(--space-1);
     border: 0; background: transparent; color: var(--faint); font-size: 0.8125rem;
-    padding: var(--space-1) var(--space-2); border-radius: var(--radius-s);
+    padding: var(--space-1); border-radius: var(--radius-s); cursor: pointer;
     transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
   }
   .answer-copy .icon { width: 0.9375rem; height: 0.9375rem; }

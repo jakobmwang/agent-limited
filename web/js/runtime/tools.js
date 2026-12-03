@@ -88,8 +88,8 @@ const ALL = [
     + "string; else a Uint8Array), await fs.writeFile(path, data) (a string, bytes or a Blob); await sql(query): DuckDB "
     + "over the files it names, giving an array of row objects: await sql(\"SELECT region, sum(amount) FROM "
     + "read_xlsx('sales.xlsx') GROUP BY 1\") (read_xlsx('f.xlsx', sheet='Budget'), read_csv('data.csv')). " + DIGPDF
-    + "No DOM canvas: draw on an OffscreenCanvas (await canvas.convertToBlob() is a PNG). With web access (Limited "
-    + "web: the allowed sites only): fetch(), through the same relay as read_url; import x from \"https://…\" or await "
+    + "No DOM canvas: draw on an OffscreenCanvas (await canvas.convertToBlob() is a PNG). With web access (Limited: "
+    + "the allowed sites only): fetch(), through the same relay as read_url; import x from \"https://…\" or await "
     + "import(\"https://…\"); a bare package name (\"lodash-es\") comes from esm.sh. Return a summary: the result is "
     + "cut at 50,000 characters.", {
     code: { type: "string", description: "The JavaScript." },
@@ -182,12 +182,13 @@ export function size(n) {
 
 /**
  * The tools of one session: they read and write that session's files, whichever session is shown.
- * @param {{store: Store, session: string, sandbox: import("./sandbox.js").Sandbox, panel: AppPanel, vision?: boolean,
+ * @param {{store: Store, session: string, sandbox: import("./sandbox.js").Sandbox, panel: AppPanel, vision?: () => boolean,
  *          resultChars?: () => number}} options
- *   resultChars: the longest result now, in characters (a quarter of the context window; at most RESULT_CHARS)
+ *   vision: whether the session's model reads images now; resultChars: the longest result now, in characters (a
+ *   quarter of the context window; at most RESULT_CHARS)
  * @returns {Tools}
  */
-export function browserTools({ store, session, sandbox, panel, vision = false, resultChars = () => RESULT_CHARS }) {
+export function browserTools({ store, session, sandbox, panel, vision = () => false, resultChars = () => RESULT_CHARS }) {
   const cap = () => Math.min(RESULT_CHARS, resultChars());
   const files = {
     list: () => store.list(session),
@@ -304,7 +305,7 @@ export function browserTools({ store, session, sandbox, panel, vision = false, r
     }
     const result = resultText(outcome, cap());
     // The words of a PDF are not its drawings: say how to see the page, where the model can.
-    if (vision && /\bpdf\.html\s*\(/.test(String(input.code)) && !result.is_error) {
+    if (vision() && /\bpdf\.html\s*\(/.test(String(input.code)) && !result.is_error) {
       const hint = "pdf.html gives the words and boxes, not what is drawn. To see a page you have not seen as it looks "
         + "(a drawing, a floor plan, a chart, the layout, which number belongs where), use view_image with the PDF and "
         + "the page.";

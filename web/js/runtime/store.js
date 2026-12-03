@@ -6,8 +6,9 @@
  *
  * @typedef {{id: string, title: string, created_at: number, updated_at: number, titled?: "words" | "model" | "user",
  *            started?: boolean, level?: 1 | 2 | 3, sites?: string[], told?: import("./state.js").Told | null,
- *            apps?: Record<string, Record<string, string>>}} SessionMeta
- *   level, sites: what its agent may do (runtime/rules.js; the defaults there if not set); told: what its agent was
+ *            apps?: Record<string, Record<string, string>>, model?: string, effort?: string}} SessionMeta
+ *   level, sites: what its agent may do (runtime/rules.js; the defaults there if not set); model, effort: the model it
+ *   uses (a connection's id, runtime/connection.js) and that model's effort ("": Default); told: what its agent was
  *   last told of its settings and files (runtime/state.js); apps: each app's localStorage, by its path
  *   times in seconds; titled: who gave the title (the person's own is never replaced); started: false until its
  *   first message (a session made by attaching a file is listed only once something is sent in it)
@@ -48,8 +49,10 @@ export class Store {
     this.onSessions = () => {};
   }
 
-  static async open() {
+  /** @param {() => void} [onBlocked] another tab holds the database at an older version */
+  static async open(onBlocked) {
     const request = indexedDB.open("store", 3);
+    request.onblocked = () => onBlocked?.();
     request.onupgradeneeded = () => {
       const db = request.result;
       for (const name of [...db.objectStoreNames]) db.deleteObjectStore(name);
@@ -58,6 +61,11 @@ export class Store {
       db.createObjectStore("files", { keyPath: ["session", "path"] }).createIndex("session", "session");
     };
     const db = await done(request);
+    // a newer version of this page, in another tab, asks for the database: this tab lets go and loads that version
+    db.onversionchange = () => {
+      db.close();
+      location.reload();
+    };
     return new Store(db, await done(db.transaction("sessions").objectStore("sessions").getAll()));
   }
 
@@ -75,7 +83,8 @@ export class Store {
 
   /**
    * A new session, shown. @param {string} title
-   * @param {Partial<import("./rules.js").Rules>} [rules] what its agent may do (runtime/rules.js)
+   * @param {Partial<import("./rules.js").Rules> & {model?: string, effort?: string}} [rules] what its agent may do
+   *   (runtime/rules.js), and the model it uses
    */
   async newSession(title, rules = {}) {
     const session = { id: newKey(), title, created_at: now(), updated_at: now(), started: false, ...rules };
@@ -104,20 +113,49 @@ export class Store {
   }
 
   /**
+   * Change some of a session's fields: in this tab's copy at once, and in the record as the database has it now
+   * (another tab may have changed other fields meanwhile, which stay as they are there).
+   * @param {string} id @param {(now: SessionMeta) => Partial<SessionMeta>} change
+   */
+  async #change(id, change) {
+    const mine = this.sessions.get(id);
+    if (!mine) return;
+    this.sessions.set(id, { ...mine, ...change(mine) });
+    this.onSessions();
+    const store = this.db.transaction("sessions", "readwrite").objectStore("sessions");
+    const saved = (await done(store.get(id))) ?? mine;
+    const next = { ...saved, ...change(saved) };
+    if (this.sessions.has(id)) this.sessions.set(id, next); // deleted meanwhile: it stays deleted here
+    this.onSessions();
+    await done(store.put(next));
+  }
+
+  /** This tab's copy of a session's record, as the database has it now (another tab may have changed it). @param {string} id */
+  async refresh(id) {
+    const saved = await done(this.db.transaction("sessions").objectStore("sessions").get(id));
+    if (!saved || !this.sessions.has(id)) return;
+    this.sessions.set(id, saved);
+    this.onSessions();
+  }
+
+  /**
    * Keep a session's transcript, and how its last turn ended (so Continue is there after a reload).
    * @param {string} id @param {Item[]} items @param {object | null} [outcome]
    */
   async saveItems(id, items, outcome = null) {
     if (!this.sessions.has(id)) return;
     await done(this.db.transaction("items", "readwrite").objectStore("items").put({ id, items, outcome }));
-    const session = this.sessions.get(id); // as it is now: deleted or renamed meanwhile stays so
-    if (session) await this.#putSession({ ...session, updated_at: now(), started: session.started || items.length > 0 });
+    await this.#change(id, (session) => ({ updated_at: now(), started: session.started || items.length > 0 }));
   }
 
   /** Keep (part of) what a session's agent may do (runtime/rules.js). @param {string} id @param {Partial<import("./rules.js").Rules>} change */
   async setRules(id, change) {
-    const session = this.sessions.get(id);
-    if (session) await this.#putSession({ ...session, ...change });
+    await this.#change(id, () => change);
+  }
+
+  /** Keep the model a session uses and its effort. @param {string} id @param {{model?: string, effort?: string}} change */
+  async setModel(id, change) {
+    await this.#change(id, () => change);
   }
 
   /** Another session's files, as kept (read by the agent, which may read other sessions). @param {string} id @returns {Promise<StoredFile[]>} */
@@ -141,8 +179,7 @@ export class Store {
 
   /** @param {string} id @param {string} path @param {Record<string, string>} items */
   async keepAppStorage(id, path, items) {
-    const session = this.sessions.get(id);
-    if (session) await this.#putSession({ ...session, apps: { ...(session.apps ?? {}), [path]: items } });
+    await this.#change(id, (session) => ({ apps: { ...(session.apps ?? {}), [path]: items } }));
   }
 
   /** What a session's agent was last told of its settings and files (runtime/state.js). @param {string} id */
@@ -152,14 +189,12 @@ export class Store {
 
   /** @param {string} id @param {import("./state.js").Told | null} told */
   async setTold(id, told) {
-    const session = this.sessions.get(id);
-    if (session) await this.#putSession({ ...session, told });
+    await this.#change(id, () => ({ told }));
   }
 
   /** @param {string} id @param {string} title @param {"words" | "model" | "user"} [by] */
   async rename(id, title, by = "user") {
-    const session = this.sessions.get(id);
-    if (session) await this.#putSession({ ...session, title, titled: by });
+    await this.#change(id, () => ({ title, titled: by }));
   }
 
   /** Delete a session and its files. @param {string} id */

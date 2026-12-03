@@ -449,20 +449,24 @@ function assistantParts(message, index, opened, thought, view) {
 }
 
 /**
- * Copy the whole answer as its Markdown source; says "Copied" once the clipboard has it.
- * @param {string} source
+ * Copy the whole answer as its Markdown source (a check mark once the clipboard has it), and Try again: icons.
+ * @param {string} source @param {(() => void) | undefined} retry
  */
 function copyButton(source, retry) {
-  const label = el("span", {}, text.copy);
-  const button = el("button", { type: "button", class: "answer-copy", "aria-label": text.copyAnswer }, icon("copy"), label);
+  const button = el("button", { type: "button", class: "answer-copy", "aria-label": text.copyAnswer, title: text.copy }, icon("copy"));
   button.addEventListener("click", () => {
     copyText(source).then(() => {
-      label.textContent = text.copied;
-      setTimeout(() => (label.textContent = text.copy), 1500);
+      button.replaceChildren(icon("check"));
+      button.setAttribute("aria-label", text.copied);
+      setTimeout(() => {
+        button.replaceChildren(icon("copy"));
+        button.setAttribute("aria-label", text.copyAnswer);
+      }, 1500);
     }, () => {});
   });
   // Another answer to the same message (shown on the last answer only, see layout.css).
-  const again = retry ? el("button", { type: "button", class: "answer-copy ui-retry", title: "Write this answer again" }, "Try again") : null;
+  const again = retry ? el("button", { type: "button", class: "answer-copy ui-retry", "aria-label": "Try again", title: "Try again" },
+    icon("retry")) : null;
   again?.addEventListener("click", () => retry?.());
   return el("div", { class: "answer-actions", "data-slot": "actions" }, button, again);
 }
@@ -472,7 +476,7 @@ function copyButton(source, retry) {
  * @param {string} id @param {(id: string) => void} onEdit
  */
 function editButton(id, onEdit) {
-  const button = el("button", { type: "button", class: "ui-edit", title: "Edit" }, "Edit");
+  const button = el("button", { type: "button", class: "answer-copy ui-edit", "aria-label": "Edit", title: "Edit" }, icon("edit"));
   button.addEventListener("click", () => onEdit(id));
   return el("div", { class: "ui-edit-row" }, button);
 }

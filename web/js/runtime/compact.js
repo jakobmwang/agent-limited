@@ -39,14 +39,14 @@ export function focusLimit(contextWindow, ratio = 1) {
 }
 
 /**
- * @param {{items: Item[], model: string, extra?: object, signal?: AbortSignal, focus?: string,
- *          contextWindow: number, ratio?: number, reserve?: number}} input
+ * @param {{connection: import("./connection.js").Connection, items: Item[], model: string, extra?: object,
+ *          signal?: AbortSignal, focus?: string, contextWindow: number, ratio?: number, reserve?: number}} input
  *   items: the session so far (from its last compaction on is what is summarized); focus: what the person asked
  *   the summary to keep; ratio: the session's tokens per counted token (core/context.js); reserve: the tokens of the
  *   step after the summary without it (the instructions and the message kept after it)
  * @returns {Promise<string>} the summary
  */
-export async function summarize({ items, model, extra = {}, signal, focus = "", contextWindow, ratio = 1, reserve = 0 }) {
+export async function summarize({ connection, items, model, extra = {}, signal, focus = "", contextWindow, ratio = 1, reserve = 0 }) {
   const from = items.findLastIndex((item) => item.type === "compaction");
   const part = items.slice(Math.max(0, from));
   // the message the last compaction kept goes after its summary, as the model read it
@@ -59,7 +59,7 @@ export async function summarize({ items, model, extra = {}, signal, focus = "", 
   const request = { ...buildRequest({ model, system: PROMPT, tools: [], maxTokens: answer, items: [] }), ...extra };
   request.messages.push({ role: "user", content: `The conversation to summarize:\n\n${text}`
     + (focus ? `\n\nThe user asks that the summary keep in particular: ${focus}` : "") });
-  const result = await runModelStep({ request, callPrefix: "compact", signal });
+  const result = await runModelStep({ connection, request, callPrefix: "compact", signal });
   const summary = result.text.trim();
   if (!summary) throw new Error("The model wrote no summary.");
   return summary;

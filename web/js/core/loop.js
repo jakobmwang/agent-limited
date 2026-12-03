@@ -39,14 +39,14 @@ const CUT_OFF = Object.freeze({ code: "max_tokens", message: "The model reached 
 const REFUSED = Object.freeze({ code: "refusal", message: "The model's service stopped the answer.", retryable: false });
 
 /**
- * @param {{history: Item[], start: Item[], step: ModelStep, tools: Map<string, ToolRunner>, offered: ToolOffer[],
- *          modelId: string, newId: () => string, signal?: AbortSignal, onEvent?: (event: ModelEvent) => void,
+ * @param {{history: Item[], start: Item[], step: ModelStep, tools: Map<string, ToolRunner>, offered: () => ToolOffer[],
+ *          modelId: () => string, newId: () => string, signal?: AbortSignal, onEvent?: (event: ModelEvent) => void,
  *          onStepStart?: () => void, onStepEnd?: (item: AssistantItem) => void, onTool?: ToolListener,
  *          onFailure?: (error: {code: string, message: string, retryable: boolean, answer?: string}) => void,
  *          prepare?: (items: Item[], signal: AbortSignal | undefined) => Promise<Item | null | (Item | null)[]>,
  *          onItem?: (item: Item) => void, onUsage?: (usage: {input_tokens: number, output_tokens: number}) => void}} options
  *   history: the saved items before this turn; start: what begins it (the person's message, or the results of
- *   calls Continue ran); prepare: runs before each step, and may add an item to the turn (a compaction), which
+ *   calls Continue ran); offered, modelId: the tools offered and the model, asked at each step (they may change); prepare: runs before each step, and may add an item to the turn (a compaction), which
  *   onItem is told of
  * @returns {Promise<TurnResult>}
  */
@@ -73,6 +73,8 @@ export async function runTurn({ history, start, step, tools, offered, modelId, n
       }
     }
     onStepStart();
+    const model = modelId();
+    const offer = offered();
     const partial = { text: "", thinking: "" };
     /** @type {StepResult} */
     let result;
@@ -85,7 +87,7 @@ export async function runTurn({ history, start, step, tools, offered, modelId, n
     } catch (error) {
       if (signal?.aborted) {
         /** @type {AssistantItem} */
-        const stopped = { id: newId(), type: "assistant", model_id: modelId, text: partial.text, thinking: partial.thinking,
+        const stopped = { id: newId(), type: "assistant", model_id: model, text: partial.text, thinking: partial.thinking,
           tool_calls: [], status: "cancelled" };
         onStepEnd(stopped);
         if (stopped.text || stopped.thinking) items.push(stopped);
@@ -95,7 +97,7 @@ export async function runTurn({ history, start, step, tools, offered, modelId, n
       // What the model wrote before the failure stays, marked as cut off.
       if (partial.text || partial.thinking) {
         /** @type {AssistantItem} */
-        const cut = { id: newId(), type: "assistant", model_id: modelId, text: partial.text, thinking: partial.thinking,
+        const cut = { id: newId(), type: "assistant", model_id: model, text: partial.text, thinking: partial.thinking,
           tool_calls: [], status: "cancelled" };
         onStepEnd(cut);
         items.push(cut);
@@ -109,7 +111,7 @@ export async function runTurn({ history, start, step, tools, offered, modelId, n
       onUsage(result.usage);
     }
     /** @type {AssistantItem} */
-    const reply = { id: newId(), type: "assistant", model_id: modelId, text: result.text, thinking: result.thinking,
+    const reply = { id: newId(), type: "assistant", model_id: model, text: result.text, thinking: result.thinking,
       tool_calls: [], status: "complete", ...(result.api_items?.length ? { api_items: result.api_items } : {}) };
     const cut = result.finish === "max_tokens" ? CUT_OFF : result.finish === "refusal" ? REFUSED : null;
     /** @type {Call[]} */
@@ -117,7 +119,7 @@ export async function runTurn({ history, start, step, tools, offered, modelId, n
     /** @type {ToolResultItem[]} */
     const refused = [];
     for (const raw of cut ? [] : result.tool_calls) {
-      const { input, problem } = checkCall(offered, raw.name, raw.arguments);
+      const { input, problem } = checkCall(offer, raw.name, raw.arguments);
       reply.tool_calls.push({ id: raw.id, name: raw.name, input: input ?? {} });
       if (problem) refused.push({ id: newId(), type: "tool_result", call_id: raw.id, content: problem, is_error: true });
       else calls.push({ call_id: raw.id, name: raw.name, input: /** @type {Record<string, unknown>} */ (input) });

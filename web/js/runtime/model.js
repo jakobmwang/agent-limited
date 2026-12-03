@@ -17,23 +17,14 @@ import { ResponsesReader, toResponses } from "../core/responses.js";
 import { SseParser } from "../core/sse.js";
 import { modelKey } from "./connection.js";
 
-/** The model API every call goes to: the connection the person chose (runtime/connection.js). */
-/** @type {import("./connection.js").Connection | null} */
-let target = null;
-
-/** @param {import("./connection.js").Connection} connection */
-export function setConnection(connection) {
-  target = connection;
-}
-
 /**
- * @param {{api: import("./api.js").ApiClient, modelId: string, request: object, callPrefix: string,
+ * @param {{connection: import("./connection.js").Connection | null, request: object, callPrefix: string,
  *          signal?: AbortSignal, onEvent?: (event: ModelEvent) => void}} input
- *   request: from core/openai.js buildRequest; callPrefix: for ids of calls an API sends without one
+ *   connection: the model the session uses (runtime/connection.js); request: from core/openai.js buildRequest;
+ *   callPrefix: for ids of calls an API sends without one
  * @returns {Promise<StepResult>}
  */
-export async function runModelStep({ request, callPrefix, signal, onEvent = () => {} }) {
-  const connection = target;
+export async function runModelStep({ connection, request, callPrefix, signal, onEvent = () => {} }) {
   if (!connection || (!connection.url && !connection.preset)) {
     throw new ModelError("auth", "No model is connected: connect one (the model menu beside the message box).", false);
   }

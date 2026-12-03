@@ -23,7 +23,7 @@ import { DEFAULT_RULES, rulesOf, setRules, siteAllowed, siteOf, sitesIn } from "
 import { cleanReport, removedText } from "../core/report.js";
 import { withBase } from "../core/fetched.js";
 import { sha256 } from "../core/sha256.js";
-import { runModelStep, setConnection } from "../runtime/model.js";
+import { runModelStep } from "../runtime/model.js";
 import { Sandbox } from "../runtime/sandbox.js";
 import { stateOf, told } from "../runtime/state.js";
 import { Store, isText } from "../runtime/store.js";
@@ -177,7 +177,7 @@ function modelNote(c) {
   try {
     host = new URL(c.url).host;
   } catch { /* as it is */ }
-  return [c.model, c.preset ? "shared here" : host, c.api === "responses" ? "Responses API" : "",
+  return [c.model, c.preset ? "" : host, c.api === "responses" ? "Responses API" : "",
     `${Math.round(c.context / 1000)}k`, c.vision ? "sees images" : "",
     c.keyed && !keyOf(c) ? "key asked for when needed" : ""].filter(Boolean).join(" · ");
 }
@@ -190,9 +190,9 @@ function firstWords(message) {
 /** The page: the sessions with the model connected last, or first the form to connect one. @param {HTMLElement} root */
 export async function start(root) {
   onAsk(askSecretDialog); // a key or credential this page does not have: the person is asked for it
-  const store = await Store.open();
+  // another tab with an older version of this page holds the database: it closes it when asked (below)
+  const store = await Store.open(() => root.replaceChildren(el("p", { class: "ui-connecting" }, "Close the other tabs with this page.")));
   const go = (/** @type {import("../runtime/connection.js").Connection} */ connection) => {
-    setConnection(connection);
     new App(root, store, connection);
   };
   const active = activeConnection();
@@ -236,10 +236,11 @@ const newId = () => `${Date.now().toString(36)}${(ids++).toString(36)}${Math.ran
  *            scroll?: number, side?: boolean, queue: Queued[], sendAll?: boolean, asks?: string[], ratio?: number, sent?: number,
  *            progress?: import("../core/protocol.js").Item[], compacting?: boolean, busy?: boolean,
  *            editing?: {id: string, files: import("../core/protocol.js").AttachedFile[]}, starting?: boolean,
- *            rules?: import("../runtime/rules.js").Rules,
+ *            rules?: import("../runtime/rules.js").Rules, choice?: {model: string, effort?: string},
  *            finished?: Promise<void>}} Session
  *   ratio: the model's tokens per counted token (core/context.js), from its last step; sent: the count of the
- *   request it was sent; progress: the items of the turn at work
+ *   request it was sent; progress: the items of the turn at work; choice: the model (and effort) chosen in a session
+ *   not made yet (a made one keeps it in the store)
  * @typedef {{session: Session, pending: number, requests: number, failed: number, last: number, signal: AbortSignal}} Rendering
  *   a site's page being read (#render): its requests under way, made, failed, and when the last one ended
  * @typedef {{id: string, text: string, files: import("../core/protocol.js").AttachedFile[]}} Queued
@@ -257,14 +258,13 @@ class App {
    */
   constructor(root, store, connection) {
     this.store = store;
-    this.connection = connection;
-    /** @type {{model?: string, reasoning_field?: string | null, vision?: boolean, context_window?: number, side_extra?: object,
-     *          effort?: import("../runtime/connection.js").Effort | null}} */
-    this.config = configOf(connection);
+    this.fallback = connection; // the model connected when the page opened: where no other is found
+    /** The model and effort chosen last in this tab (at first the browser's, as the tab opened): where a new
+     *  session here starts. @type {{model: string, effort: string}} */
+    this.lastChoice = this.#choiceOf(activeConnection() ?? connection);
     this.sandbox = new Sandbox(new URL("../..", import.meta.url).href.replace(/\/$/, ""));
     /** The sessions this page has opened, by id. @type {Map<string, Session>} */
     this.open = new Map();
-    /** Images whose note could not be written: not asked for again before every step. @type {Set<string>} */
     /** The web for apps (frames/netshim.js), as text: handed to each app frame. @type {Promise<string>} */
     this.netText = Promise.all(["scan.js", "netshim.js"].map((name) => fetch(new URL(`../../frames/${name}`, import.meta.url))
       .then((r) => r.text()))).then((texts) => texts.join("\n")).catch(() => "");
@@ -381,27 +381,32 @@ class App {
     this.effortPanel = el("div", { class: "ui-context-panel ui-level-panel", id: "ui-effort", popover: "auto" });
     this.effortButton = el("button", { type: "button", class: "ui-model ui-effort", popovertarget: "ui-effort",
       title: "Effort" });
+    // filled just before it opens, for the session and model shown then; placed once it is open
+    this.effortPanel.addEventListener("beforetoggle", (event) => {
+      if (/** @type {ToggleEvent} */ (event).newState === "open") this.#fillEffort();
+    });
     this.effortPanel.addEventListener("toggle", (event) => {
-      if (/** @type {ToggleEvent} */ (event).newState === "open") {
-        this.#fillEffort();
-        above(this.effortPanel, this.effortButton);
-      }
+      if (/** @type {ToggleEvent} */ (event).newState === "open") above(this.effortPanel, this.effortButton);
     });
     this.#drawModel();
+    // back in this tab: the session shown as kept now (another tab may have changed its model)
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible" || !this.session.id) return;
+      void this.store.refresh(this.session.id).then(() => this.#drawModel());
+    });
     // the installation's models as models.json says them now (their effort values)
     void offered().then((list) => {
-      const now = refreshShared(list).find((c) => c.id === this.connection.id);
-      if (now) this.#changedModel(now);
+      if (refreshShared(list).length) this.#changedModel();
     });
     // What the session's agent may do (its level): beside the model, for this session only.
     this.levelPanel = el("div", { class: "ui-context-panel ui-level-panel", id: "ui-level", popover: "auto" });
     this.levelButton = el("button", { type: "button", class: "ui-model ui-level", popovertarget: "ui-level",
       title: "Access" });
+    this.levelPanel.addEventListener("beforetoggle", (event) => {
+      if (/** @type {ToggleEvent} */ (event).newState === "open") this.#fillLevels();
+    });
     this.levelPanel.addEventListener("toggle", (event) => {
-      if (/** @type {ToggleEvent} */ (event).newState === "open") {
-        this.#fillLevels();
-        above(this.levelPanel, this.levelButton);
-      }
+      if (/** @type {ToggleEvent} */ (event).newState === "open") above(this.levelPanel, this.levelButton);
     });
     this.composer.addControl(this.levelButton);
     this.composer.addControl(this.modelButton);
@@ -676,11 +681,54 @@ class App {
       panel: { host, frame: null, shown: null, errors: [] } };
   }
 
+  /** The model the session shown uses. */
+  get connection() {
+    return this.#modelOf(this.session);
+  }
+
+  /** What the page needs of that model (configOf). */
+  get config() {
+    return configOf(this.connection);
+  }
+
+  /**
+   * The model a session uses: its own (kept with it), else the one chosen last in this tab, else the one chosen last
+   * in this browser (where a new session starts), with the session's effort.
+   * @param {{id: string | null, choice?: {model: string, effort?: string}} | undefined} session
+   */
+  #modelOf(session) {
+    const meta = session?.id ? this.store.sessions.get(session.id) : null;
+    const choice = meta?.model ? { model: meta.model, effort: meta.effort } : session?.choice ?? this.lastChoice;
+    const c = connections().find((one) => one.id === choice?.model) ?? activeConnection() ?? this.fallback;
+    return choice?.model === c.id && choice.effort !== undefined ? { ...c, effortChoice: choice.effort } : c;
+  }
+
+  /** A model with its effort as it is now, to keep with a session. @param {import("../runtime/connection.js").Connection} c */
+  #choiceOf(c) {
+    return { model: c.id, effort: effortOf(c)?.value ?? "" };
+  }
+
+  /** The model of a session by its id ("": the session shown, made or not). @param {string} id */
+  #modelOfId(id) {
+    return this.#modelOf(this.open.get(id) ?? (id ? { id } : this.session));
+  }
+
+  /**
+   * Keep the model a session uses, and its effort, with that session: other sessions and tabs keep theirs.
+   * @param {Session} session @param {{model: string, effort?: string}} choice
+   */
+  #setModel(session, choice) {
+    if (session.id) void this.store.setModel(session.id, choice);
+    else session.choice = choice;
+    this.lastChoice = { model: choice.model, effort: choice.effort ?? "" };
+    session.tools = null; // view_image comes and goes with vision
+  }
+
   /** The tools of a session (its own files, its own app panel). @param {Session} session */
   #toolsOf(session) {
     session.tools ??= browserTools({ store: this.store, session: /** @type {string} */ (session.id), sandbox: this.sandbox,
-      vision: Boolean(this.config.vision),
-      resultChars: () => Math.floor(((this.#window() / 4) * CHARS_PER_TOKEN) / (session.ratio ?? 1)),
+      vision: () => Boolean(this.#modelOf(session).vision), // the session's model now (it may change during a turn)
+      resultChars: () => Math.floor(((this.#window(session) / 4) * CHARS_PER_TOKEN) / (session.ratio ?? 1)),
       panel: {
         run: (path, html, script, signal, options) => this.#runApp(session, path, html, script, signal, options),
         show: (path) => void this.#show(session, path),
@@ -887,6 +935,10 @@ class App {
   async #openSession(id) {
     const asked = (this.asked = (this.asked ?? 0) + 1);
     if (id && id === this.session.id) return;
+    if (id && this.store.sessions.has(id)) {
+      await this.store.refresh(id); // as kept now: another tab may have changed its model
+      if (asked !== this.asked) return;
+    }
     /** @type {Session} */
     let session;
     if (id && this.open.has(id)) {
@@ -901,6 +953,8 @@ class App {
       if (outcome && !session.state.outcome) session.state.outcome = outcome;
       if (!session.draft) session.draft = savedDraft(id); // what was being written when the page closed
       this.open.set(id, session);
+      // a session kept before sessions had their own model takes the one it is shown with, from now on
+      if (meta && !meta.model) void this.store.setModel(id, this.#choiceOf(this.#modelOf(session)));
     } else {
       if (id) history.replaceState(null, "", location.pathname);
       if (!this.session.id) { // already a new session
@@ -989,6 +1043,7 @@ class App {
   }
 
   #redraw() {
+    this.#drawModel();
     this.#drawLevel();
     this.#drawRail();
     this.#drawFiles();
@@ -1001,7 +1056,7 @@ class App {
     const session = this.session;
     if (session.id) return session;
     const rules = { ...this.#rules(session) };
-    const meta = await this.store.newSession(title, rules);
+    const meta = await this.store.newSession(title, { ...rules, ...this.#choiceOf(this.#modelOf(session)) }); // its model from now on
     setRules(meta.id, rules); // what its agent may do, from now on by its id
     session.id = meta.id;
     session.state.session.id = meta.id;
@@ -1018,9 +1073,11 @@ class App {
   async #writeTitle(id, message) {
     const first = this.store.sessions.get(id)?.title;
     try {
-      const result = await runModelStep({ callPrefix: "title",
-        request: { ...buildRequest({ model: this.config.model || MODEL_ID, system: TITLE_PROMPT, tools: [], maxTokens: 1024,
-          items: [{ id: "title", type: "user", text: message.slice(0, 6000) }] }), ...(this.config.side_extra ?? {}) } });
+      const c = this.#modelOfId(id);
+      const config = configOf(c);
+      const result = await runModelStep({ connection: c, callPrefix: "title",
+        request: { ...buildRequest({ model: config.model || MODEL_ID, system: TITLE_PROMPT, tools: [], maxTokens: 1024,
+          items: [{ id: "title", type: "user", text: message.slice(0, 6000) }] }), ...(config.side_extra ?? {}) } });
       const line = result.text.split("\n").map((one) => one.trim()).find(Boolean) ?? "";
       const title = line.replace(/[*_`#>]+/g, "").replace(/^(title|titel)\s*:\s*/i, "")
         .replace(/^["'“”«»\s]+|["'“”«»\s.]+$/g, "").slice(0, 80);
@@ -1106,12 +1163,16 @@ class App {
   async #send(message) {
     const session = this.session;
     if (!message.trim() && !session.chips.some((chip) => chip.state === "ready")) return;
+    if (session.id) { // its model as kept now (another tab may have changed it): the checks below and /compact use it
+      await this.store.refresh(session.id);
+      if (this.session === session) this.#drawModel();
+    }
     const files = session.chips.filter((chip) => chip.state === "ready" && chip.path)
       .map((chip) => ({ wid: "", workspace: "", path: /** @type {string} */ (chip.path), size: chip.size }));
     // A message that does not fit in the context window on its own is not sent: the words stay.
     const alone = estimate(this.#request("", [{ id: "", type: "user", text: message, files }]), session.ratio ?? 1).total;
-    if (alone > this.#window()) {
-      toast(`Too long: about ${tokensText(alone)} tokens, context window ${tokensText(this.#window())}. Attach it as a file.`,
+    if (alone > this.#window(session)) {
+      toast(`Too long: about ${tokensText(alone)} tokens, context window ${tokensText(this.#window(session))}. Attach it as a file.`,
         { error: true });
       return;
     }
@@ -1239,7 +1300,7 @@ class App {
     /** @type {import("../core/protocol.js").ImageRef[]} */
     const images = [];
     // The message shows at once; the images the model will see join it as they are made (before the turn starts).
-    const seeing = this.config.vision && files.some((file) => /\.(png|jpe?g|gif|webp|svg|bmp|pdf)$/i.test(file.path));
+    const seeing = this.#modelOf(session).vision && files.some((file) => /\.(png|jpe?g|gif|webp|svg|bmp|pdf)$/i.test(file.path));
     /** @type {import("../core/protocol.js").UserItem} */
     const item = { id: newId(), type: "user", text: message, ...(files.length ? { files } : {}), ...(seeing ? { images } : {}) };
     addMessage(session.state, item.id, message, files, images);
@@ -1251,7 +1312,8 @@ class App {
     if (seeing) { // the images among the files, as the model sees them: as many as fit in 40% of the context window,
       // and with the message in all of it
       const ratio = session.ratio ?? 1;
-      const room = Math.min(this.#window() * 0.4, this.#window() - estimate(this.#request("", [{ ...item, images: [] }]), ratio).total);
+      const room = Math.min(this.#window(session) * 0.4,
+        this.#window(session) - estimate(this.#request(/** @type {string} */ (session.id), [{ ...item, images: [] }]), ratio).total);
       const fits = (/** @type {import("../core/protocol.js").ImageRef} */ image) => imageTokens([...images, image]) * ratio <= room;
       for (const file of files) {
         const stored = this.store.get(file.path, session.id);
@@ -1352,7 +1414,8 @@ class App {
     const result = controller.signal.aborted
       ? { status: /** @type {const} */ ("stopped"), items: [...begin], usage: null, error: null }
       : await runTurn({
-      history, start: begin, tools: this.#toolsOf(session), offered: offeredTools(this.config), modelId: this.config.model || MODEL_ID, newId,
+      history, start: begin, tools: this.#toolsOf(session), offered: () => offeredTools(configOf(this.#modelOf(session))),
+      modelId: () => this.#modelOf(session).model || MODEL_ID, newId,
       signal: controller.signal,
       prepare: (all, signal) => this.#prepare(session, all, signal),
       onItem: (item) => {
@@ -1368,7 +1431,7 @@ class App {
       step: async (items, signal, onEvent) => {
         const request = this.#request(sessionId, items);
         session.sent = estimate(request).total;
-        return runModelStep({ request, callPrefix: `call_${newId()}`, signal, onEvent });
+        return runModelStep({ connection: this.#modelOf(session), request, callPrefix: `call_${newId()}`, signal, onEvent });
       },
       onStepStart: () => {
         startStep(state);
@@ -1502,22 +1565,20 @@ class App {
     })));
   }
 
-  /** Think this much with the model in use, from the agent's next step (kept for that model). @param {string} value */
+  /**
+   * Think this much in the session shown, from its agent's next step (kept with the session; a new session with this
+   * model starts with it). @param {string} value
+   */
   #chooseEffort(value) {
     const c = this.connection;
     if (effortOf(c)?.value === value) return;
     chooseEffort(c.id, value);
-    this.#changedModel({ ...c, effortChoice: value });
+    this.#setModel(this.session, { model: c.id, effort: value });
+    this.#changedModel();
   }
 
-  /**
-   * The model in use, changed (not another chosen): its menus and what the next step sends.
-   * @param {import("../runtime/connection.js").Connection} c
-   */
-  #changedModel(c) {
-    this.connection = c;
-    setConnection(c);
-    Object.assign(this.config, configOf(c));
+  /** The model of the session shown, or its settings, changed: its menus. */
+  #changedModel() {
     this.#drawModel();
     if (this.modelPanel.matches(":popover-open")) this.#fillModels();
   }
@@ -1645,28 +1706,29 @@ class App {
       onConfirm: async () => {
         removeConnection(c.id);
         after?.();
-        if (c.id !== this.connection.id) return;
-        const next = activeConnection();
-        if (next) this.#useModel(next);
-        else location.reload(); // no model left: the page asks for one
+        if (!connections().length) return void location.reload(); // no model left: the page asks for one
+        // a session that used it uses the one chosen last from now on
+        for (const session of [...this.open.values(), this.session]) session.tools = null;
+        this.#drawModel();
+        this.#draw();
       } });
   }
 
   /**
-   * Think with another model from now on (a turn at work goes on with it from its next step). Its key, if it needs
-   * one this page does not have, is asked for now.
+   * The session shown thinks with another model from now on (a turn at work goes on with it from its next step);
+   * other sessions keep theirs, and a new session starts with it. Its key, if it needs one this page does not have,
+   * is asked for now.
    * @param {import("../runtime/connection.js").Connection} c @param {boolean} [quiet] a change to another model: no toast
    */
   #useModel(c, quiet = false) {
-    if (quiet) { // another model changed, not chosen: the one in use stays in use
+    if (quiet) { // another model changed, not chosen: the one in use stays where a new session starts
       useConnection(this.connection.id);
+      for (const session of [...this.open.values(), this.session]) session.tools = null; // its vision may have changed
       return;
     }
     const same = c.id === this.connection.id;
-    this.connection = c;
     useConnection(c.id);
-    setConnection(c);
-    Object.assign(this.config, configOf(c));
+    this.#setModel(this.session, this.#choiceOf(c));
     for (const session of [...this.open.values(), this.session]) session.tools = null; // view_image comes and goes with vision
     this.#drawModel();
     this.#draw();
@@ -1827,16 +1889,18 @@ class App {
     return top ? { path: asked.slice(folder.length), file: top } : { path: asked, file: null };
   }
 
-  /** The model's context window, in tokens. */
-  #window() {
-    return Number(this.config.context_window) || 32_768;
+  /** The context window of a session's model, in tokens. @param {Session} [session] */
+  #window(session = this.session) {
+    return Number(this.#modelOf(session).context) || 32_768;
   }
 
   /** The request of a session's next step. @param {string} sessionId @param {import("../core/protocol.js").Item[]} items */
   #request(sessionId, items) {
-    return { ...buildRequest({ model: this.config.model || MODEL_ID, system: systemPrompt(), items,
-      tools: offeredTools(this.config), reasoningField: this.config.reasoning_field ?? null, modelId: this.config.model || MODEL_ID,
-      vision: Boolean(this.config.vision), apiItems: this.connection.api === "responses" }), ...effortBody(this.config.effort) };
+    const c = this.#modelOfId(sessionId);
+    const config = configOf(c);
+    return { ...buildRequest({ model: config.model || MODEL_ID, system: systemPrompt(), items,
+      tools: offeredTools(config), reasoningField: config.reasoning_field ?? null, modelId: config.model || MODEL_ID,
+      vision: Boolean(config.vision), apiItems: c.api === "responses" }), ...effortBody(config.effort) };
   }
 
   /** How full a session's context is now. @param {Session} session */
@@ -1851,6 +1915,9 @@ class App {
    * @param {Session} session @param {import("../core/protocol.js").Item[]} all @param {AbortSignal | undefined} signal
    */
   async #prepare(session, all, signal) {
+    // its model and settings as kept now (another tab may have changed them): the step uses those
+    await this.store.refresh(/** @type {string} */ (session.id));
+    if (this.session === session) this.#drawModel();
     const compaction = await this.#compactIfDue(session, all, signal);
     const note = await this.#note(session, compaction ? [...all, compaction] : all);
     return [compaction, note];
@@ -1883,7 +1950,7 @@ class App {
     const unseen = all.slice(all.findLastIndex((item) => item.type === "assistant") + 1);
     if (unseen.some((item) => item.type === "tool_result" && item.images?.length)) return null;
     const { total } = estimate(this.#request(/** @type {string} */ (session.id), all), session.ratio ?? 1);
-    if (total < this.#window() * COMPACT_AT) return null;
+    if (total < this.#window(session) * COMPACT_AT) return null;
     return this.#compaction(session, all, signal, { auto: true });
   }
 
@@ -1903,9 +1970,11 @@ class App {
       const last = all.findLast((item) => item.type === "user");
       const answered = all.at(-1)?.type === "assistant" && /** @type {any} */ (all.at(-1)).tool_calls.length === 0;
       const keep = last && !answered ? last.id : "";
-      const reserve = estimate(this.#request("", last && keep ? [last] : []), session.ratio ?? 1).total;
-      const summary = await summarize({ items: all.filter((item) => item.id !== keep), model: this.config.model || MODEL_ID,
-        extra: this.config.side_extra, signal, focus, contextWindow: this.#window(), ratio: session.ratio ?? 1, reserve });
+      const reserve = estimate(this.#request(/** @type {string} */ (session.id), last && keep ? [last] : []), session.ratio ?? 1).total;
+      const c = this.#modelOf(session);
+      const config = configOf(c);
+      const summary = await summarize({ connection: c, items: all.filter((item) => item.id !== keep), model: config.model || MODEL_ID,
+        extra: config.side_extra, signal, focus, contextWindow: this.#window(session), ratio: session.ratio ?? 1, reserve });
       await this.store.setTold(/** @type {string} */ (session.id), null); // after it, the agent is told everything again
       return { id: newId(), type: "compaction", summary, tokens_before: Math.round(before), auto, ...(keep ? { keep } : {}) };
     } finally {
@@ -1919,7 +1988,7 @@ class App {
    * @param {Session} session @param {string} focus @returns {Promise<boolean>}
    */
   async #compactNow(session, focus = "") {
-    const limit = focusLimit(this.#window(), session.ratio ?? 1);
+    const limit = focusLimit(this.#window(session), session.ratio ?? 1);
     if (focus.length > limit) {
       toast(`Too long after /compact: ${focus.length.toLocaleString("en")} characters (max ${limit.toLocaleString("en")}).`,
         { error: true });
