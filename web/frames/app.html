@@ -1,0 +1,415 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>app</title>
+<script>
+// The app frame: where an HTML file the agent made runs, scripts and all. It sits in
+// <iframe sandbox="allow-scripts allow-forms"> with no origin of its own (it cannot reach the page's storage),
+// and its policy (server/serve.mjs) lets it load and send nothing by itself: what it asks of the web, and of the
+// chat's files by relative address, goes to the page as messages (frames/netshim.js). The page sends the app's HTML
+// once; this frame writes it into itself with a small harness first, which reports console output, errors and
+// blocked loads to the page, and runs the agent's test script on request.
+"use strict";
+// The browser's own objects the harness and frames/netshim.js use while the app runs. A classic script of the app may
+// declare one of these names at its top level (`const URL = "https://…"`, `class Map`), which hides the browser's
+// object from every script of the page: the relay's fetch() then failed. The harness takes them as parameters, the
+// browser's own, before any script of the app runs.
+const NATIVES = ["URL", "URLSearchParams", "Map", "Set", "WeakMap", "WeakSet", "Promise", "Blob", "File", "FileReader",
+  "FormData", "Image", "Node", "Element", "HTMLElement", "Text", "Event", "CustomEvent", "KeyboardEvent", "MouseEvent",
+  "PointerEvent", "Headers", "Request", "Response", "ReadableStream", "TextEncoder", "TextDecoder", "Object", "Array",
+  "String", "Number", "Boolean", "JSON", "Math", "Date", "RegExp", "Error", "TypeError", "SyntaxError", "Symbol",
+  "Reflect", "Proxy", "ArrayBuffer", "Uint8Array", "Uint8ClampedArray", "DataView", "MutationObserver", "DOMParser",
+  "MessageChannel", "AbortController", "DOMException"].filter((name) => name in globalThis).join(", ");
+const HARNESS = (net, site, kept) => `<script>(function (${NATIVES}) {
+${net.replace(/<\/script/gi, "<\\/script")}
+(() => {
+  __noRtc(window); // before anything of the app can run (frames/netshim.js)
+  // A site's page shown here (its <base href> names the site, see the loader below): the frame's own address takes the
+  // page's path, so the page's code that reads location.pathname (a router) finds the path it was made for; and an
+  // address of the site it moves to with history.pushState becomes that path here (the frame cannot take on the
+  // site's host). An address that still cannot be taken: the state is kept, the address stays as it is.
+  const site = ${JSON.stringify(site || "").replace(/</g, "\\u003c")};
+  const here = location.protocol + "//" + location.host;
+  const onSite = (url) => { try { const u = new URL(String(url), document.baseURI); return u.protocol + "//" + u.host === here ? url : here + u.pathname + u.search + u.hash; } catch { return url; } };
+  for (const name of ["pushState", "replaceState"]) {
+    const native = history[name];
+    history[name] = function (state, title, url) {
+      try { return native.call(this, state, title, site && url != null ? onSite(url) : url); }
+      catch (error) { if (error && error.name === "SecurityError" && url != null) return native.call(this, state, title); throw error; }
+    };
+    if (name === "replaceState" && site) { try { const u = new URL(site); native.call(history, history.state, "", here + u.pathname + u.search + u.hash); } catch {} }
+  }
+  const host = window.parent; // the page (index.html)
+  const send = (m, transfer) => host.postMessage(Object.assign({ frameApp: 1 }, m), "*", transfer || []);
+  send({ type: "written" }); // the page is written: it loads now (the page counts its time from here)
+  // What a frame without an origin refuses, where pages reach for it as they load: put in place here, in memory, so a
+  // page goes on as in a private window. The cache and service workers are there and keep nothing; a database does
+  // not open (an error event, as when a browser refuses one, not an exception).
+  const refusedNow = (get) => { try { get(); return false; } catch { return true; } };
+  if (refusedNow(() => window.caches)) {
+    const cache = { match: async () => undefined, matchAll: async () => [], add: async () => {}, addAll: async () => {},
+      put: async () => {}, delete: async () => false, keys: async () => [] };
+    try { Object.defineProperty(window, "caches", { configurable: true, value: { open: async () => cache, has: async () => false,
+      delete: async () => false, keys: async () => [], match: async () => undefined } }); } catch {}
+  }
+  if (refusedNow(() => navigator.serviceWorker)) {
+    const none = { controller: null, ready: new Promise(() => {}), register: () => Promise.reject(new DOMException("No service workers here.", "SecurityError")),
+      getRegistration: async () => undefined, getRegistrations: async () => [], addEventListener() {}, removeEventListener() {}, startMessages() {} };
+    try { Object.defineProperty(Navigator.prototype, "serviceWorker", { configurable: true, get: () => none }); } catch {}
+  }
+  if (window.IDBFactory) {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (...args) {
+      try { return open.apply(this, args); } catch (error) {
+        const request = new EventTarget();
+        Object.assign(request, { result: undefined, error, readyState: "done", source: null, transaction: null,
+          onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null });
+        setTimeout(() => { const event = new Event("error"); if (typeof request.onerror === "function") request.onerror(event); request.dispatchEvent(event); });
+        return request;
+      }
+    };
+  }
+  // (A site's page that reaches for parent.document or top.document fails here: top cannot be changed, and a parent
+  // that is the page itself sends the frame walks of consent scripts, which climb parent by parent up to top, round
+  // for ever.)
+  const shim = ${JSON.stringify(net).replace(/</g, "\\u003c")}; // for the app's workers
+  // The web: every request the app makes by address (fetch, XMLHttpRequest, import(), and what it loads: scripts,
+  // styles, pictures, sound, fonts, workers) is handed to the page, which passes it to the web relay while the
+  // person has the web on (frames/netshim.js). Nothing else can leave this frame: its policy forbids it.
+  const waiting = new Map();
+  let asked = 0;
+  addEventListener("message", ({ data, source }) => {
+    if (source !== host || !data || data.frameNet !== 1) return;
+    const waiter = waiting.get(data.id);
+    if (!waiter) return;
+    waiting.delete(data.id);
+    if (data.answer) waiter.resolve(data.answer);
+    else waiter.reject(new Error(String(data.error || "The request failed.")));
+  });
+  const ask = (request) => new Promise((resolve, reject) => {
+    asked += 1;
+    waiting.set(asked, { resolve, reject });
+    send({ type: "net", id: asked, request }, request.body ? [request.body] : []);
+  });
+  const relayedUrls = new Set();
+  const net = __installNet(window, ask); // an import map of the page is read when a module is first imported
+  __installPage(window, net, (url) => relayedUrls.add(url), shim);
+  // A link to somewhere else, or window.open: the page opens it for the person (outside the sandbox), or, during the
+  // agent's test, notes it. location.href = … cannot be caught before it goes (below: leaving).
+  addEventListener("click", (event) => { // first of all (capture): the app cannot stop it before it is seen
+    // the link, also inside a shadow root (the event's path) and in SVG (href or xlink:href)
+    const XLINK = "http://www.w3.org/1999/xlink";
+    const link = (event.composedPath ? event.composedPath() : [event.target]).find((node) => node && node.nodeType === 1
+      && (node.localName === "a" || node.localName === "area") && (node.hasAttribute("href") || node.hasAttributeNS(XLINK, "href")));
+    if (!link) return;
+    const raw = typeof link.href === "string" ? link.href : (link.href && link.href.baseVal) || link.getAttributeNS(XLINK, "href") || "";
+    const linkHref = new URL(raw, document.baseURI).href;
+    // A download the app makes (blob:, data:, a file of the chat): read here and saved by the page (this frame
+    // cannot save files itself), or noted during the agent's test.
+    if (link.hasAttribute("download") && (!__offPage(linkHref, document.baseURI) || new URL(linkHref).origin === location.origin)) {
+      event.preventDefault();
+      const name = link.getAttribute("download") || decodeURIComponent(new URL(linkHref).pathname.split("/").pop() || "") || "download";
+      fetch(linkHref).then((r) => r.arrayBuffer().then((bytes) => send({ type: "download", name, mime: r.headers.get("content-type") || "", bytes }, [bytes])))
+        .catch((error) => send({ type: "console", level: "error", text: "The download of " + name + " failed: " + error.message }));
+      return;
+    }
+    const href = linkHref;
+    if (!__offPage(href, document.baseURI) || new URL(href).origin === location.origin && new URL(href).pathname === location.pathname) return;
+    event.preventDefault();
+    send({ type: "open", url: href });
+  }, true);
+  window.open = (url) => {
+    if (url !== undefined && url !== "" && __offPage(url, document.baseURI)) send({ type: "open", url: new URL(String(url), document.baseURI).href });
+    return null;
+  };
+  // The frame has no origin, so the browser refuses it localStorage and sessionStorage: apps get stand-ins. The
+  // localStorage one starts from what the page kept for this app (its file in this chat) and tells the page each
+  // change, so a to-do list or a high score is there when the app opens again; sessionStorage lasts as long as
+  // the app runs. A downloaded app has the browser's own.
+  // Cookies likewise (a site's page reads document.cookie, which throws in a frame without an origin): kept in memory,
+  // sent nowhere.
+  try { document.cookie; } catch {
+    const jar = new Map();
+    try {
+      Object.defineProperty(document, "cookie", { configurable: true,
+        get: () => [...jar].map(([k, v]) => (k ? k + "=" + v : v)).join("; "),
+        set: (text) => {
+          const [pair, ...attrs] = String(text).split(";");
+          const at = pair.indexOf("=");
+          const key = (at < 0 ? "" : pair.slice(0, at)).trim();
+          const value = (at < 0 ? pair : pair.slice(at + 1)).trim();
+          const gone = attrs.some((a) => /^\s*max-age\s*=\s*(-|0\s*$)/i.test(a)
+            || (/^\s*expires\s*=/i.test(a) && Date.parse(a.slice(a.indexOf("=") + 1)) < Date.now()));
+          if (gone) jar.delete(key); else jar.set(key, value);
+        } });
+    } catch {}
+  }
+  const kept = ${JSON.stringify(kept && typeof kept === "object" ? kept : {}).replace(/</g, "\\u003c")};
+  for (const name of ["localStorage", "sessionStorage"]) {
+    try { window[name].length; } catch {
+      const lasting = name === "localStorage";
+      const data = new Map(lasting ? Object.entries(kept).map(([k, v]) => [String(k), String(v)]) : []);
+      let telling = false;
+      // told at once (a reopen right after a click keeps it); the changes of one task go together
+      const changed = () => { if (!lasting || telling) return; telling = true; queueMicrotask(() => { telling = false; send({ type: "storage", items: Object.fromEntries(data) }); }); };
+      const room = (k, v) => { let n = String(k).length + String(v).length; for (const [a, b] of data) if (a !== String(k)) n += a.length + b.length;
+        if (n > 2500000) throw new DOMException("The app's storage is full (5 MB).", "QuotaExceededError"); };
+      const methods = { getItem: (k) => (data.has(String(k)) ? data.get(String(k)) : null),
+        setItem: (k, v) => { room(k, v); data.set(String(k), String(v)); changed(); },
+        removeItem: (k) => { data.delete(String(k)); changed(); },
+        clear: () => { data.clear(); changed(); }, key: (i) => [...data.keys()][i] ?? null };
+      // as the browser's: the stored keys are its own enumerable properties (Object.keys, JSON.stringify, storage.k)
+      const storage = new Proxy(Object.create(Object.freeze(Object.assign(Object.create(Object.prototype), methods))), { // the methods on its prototype: the keys are all its own
+        get: (t, k) => (k === "length" ? data.size : typeof k === "string" && !(k in t) && data.has(k) ? data.get(k) : t[k]),
+        set: (t, k, v) => { if (typeof k === "string" && !(k in t)) methods.setItem(k, v); return true; },
+        deleteProperty: (t, k) => { if (typeof k === "string") methods.removeItem(k); return true; },
+        has: (t, k) => (typeof k === "string" && data.has(k)) || k in t,
+        ownKeys: () => [...data.keys()],
+        getOwnPropertyDescriptor: (t, k) => (typeof k === "string" && data.has(k) ? { value: data.get(k), writable: true, enumerable: true, configurable: true } : undefined),
+      });
+      try { Object.defineProperty(window, name, { value: storage, configurable: true }); } catch {}
+    }
+  }
+  const show = (v) => { if (typeof v === "string") return v;
+    if (v instanceof Error) { const head = String(v); return v.stack && v.stack.startsWith(head) ? v.stack : head + (v.stack ? "\\n" + v.stack : ""); }
+    try { const t = JSON.stringify(v); return t === undefined ? String(v) : t; } catch { return String(v); } };
+  for (const level of ["log", "info", "warn", "error", "debug"]) {
+    const original = console[level].bind(console);
+    console[level] = (...parts) => { send({ type: "console", level, text: parts.map(show).join(" ").slice(0, 5000) }); original(...parts); };
+  }
+  const scriptOf = (file) => { const name = String(file || "").replace(/#.*$/, ""); return /^(blob|data):/.test(name) || !name ? "" : name.split("/").pop().slice(0, 80); };
+  addEventListener("error", (e) => send({ type: "error", text: (e.message || "Error") + (e.lineno ? " (line " + e.lineno + (scriptOf(e.filename) ? " of " + scriptOf(e.filename) : "") + ")" : "") }));
+  addEventListener("unhandledrejection", (e) => send({ type: "error", text: "Unhandled rejection: " + show(e.reason && e.reason.message || e.reason) }));
+  document.addEventListener("securitypolicyviolation", (e) => {
+    const url = e.blockedURI || "inline";
+    setTimeout(() => { if (!relayedUrls.has(url)) send({ type: "blocked", text: url + " (" + e.effectiveDirective + ")" }); }, 100);
+  });
+  addEventListener("load", () => send({ type: "loaded", title: document.title }));
+  // Leaving the page (location.href = …, location.assign): the page says so as it goes (the page then opens the
+  // address for the person, or reports it during a test).
+  addEventListener("beforeunload", () => send({ type: "leaving" }));
+  let asserts = 0; // the checks a test made: a test with none only ran
+  let failures = []; // the checks that failed (counted even if the script caught the error)
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+    const context = getContext.call(this, type, ...rest);
+    if (context && !this.__kind) this.__kind = String(type);
+    return context;
+  };
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => [...document.querySelectorAll(s)];
+  const need = (s) => { const n = typeof s === "string" ? $(s) : s; if (!n) throw new Error("Nothing matches " + s); return n; };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const nameOf = (n) => "<" + n.tagName.toLowerCase() + (n.id ? "#" + n.id : "") + (typeof n.className === "string" && n.className.trim() ? "." + n.className.trim().split(/ +/).join(".") : "") + ">";
+  // A key as the browser names it: " " is Space, "a" is KeyA, "5" is Digit5, ArrowLeft stays ArrowLeft.
+  const codeOf = (key) => key === " " ? "Space" : /^[a-z]$/i.test(key) ? "Key" + key.toUpperCase() : /^[0-9]$/.test(key) ? "Digit" + key : key;
+  const keyEvent = (kind, key) => { const t = document.activeElement && document.activeElement !== document.body ? document.activeElement : document;
+    t.dispatchEvent(new KeyboardEvent(kind, { key: key === "Space" ? " " : key, code: codeOf(key), bubbles: true, cancelable: true })); };
+  // Where on the page a point of an element is: its middle, or x and y within it.
+  const pointOf = (n, at) => { const r = n.getBoundingClientRect(); return { clientX: r.left + (at && at.x !== undefined ? at.x : r.width / 2), clientY: r.top + (at && at.y !== undefined ? at.y : r.height / 2) }; };
+  const pointer = (n, kind, at) => { const p = Object.assign({ bubbles: true, cancelable: true, button: 0, pointerId: 1, isPrimary: true }, pointOf(n, at));
+    n.dispatchEvent(new (kind.startsWith("pointer") ? PointerEvent : MouseEvent)(kind, p)); };
+  // A canvas's pixels, read through the 2d context the app made (never one of our own: that would take the canvas
+  // from an app that means to draw on it with WebGL). A WebGL canvas, or one never drawn on, gives null.
+  const pixels = (c) => { try { if (c.__kind !== "2d" || !c.width || !c.height) return null; return getContext.call(c, "2d").getImageData(0, 0, c.width, c.height).data; } catch { return null; } };
+  const helpers = {
+    $, $$,
+    wait: (ms = 100) => sleep(ms),
+    until: async (check, ms = 3000) => { const end = Date.now() + ms; for (;;) { const v = await check(); if (v) return v; if (Date.now() > end) throw new Error("until(): not true within " + ms + " ms"); await sleep(50); } },
+    // A click where a person clicks: on the element (or at {x, y} within it), with pointer and mouse events.
+    // A person can only click what they can see at that point: an element covered there by another one fails.
+    click: (s, at) => { const n = need(s); if (n.scrollIntoView) n.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const box = n.getBoundingClientRect(); if (!box.width && !box.height) throw new Error("click(" + (typeof s === "string" ? s : "element") + "): zero-size element");
+      const what = "click(" + (typeof s === "string" ? s : "element") + "): ";
+      const style = getComputedStyle(n);
+      if (style.visibility !== "visible") throw new Error(what + "visibility=" + style.visibility);
+      if (style.pointerEvents === "none") throw new Error(what + "pointer-events=none");
+      const p = pointOf(n, at); const hit = document.elementFromPoint(p.clientX, p.clientY);
+      if (!hit) throw new Error(what + "point outside viewport");
+      if (hit !== n && !n.contains(hit)) throw new Error(what + "target covered by " + nameOf(hit));
+      for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) pointer(n, kind, at); },
+    type: (s, value) => { const n = need(s); n.value = value; n.dispatchEvent(new Event("input", { bubbles: true })); n.dispatchEvent(new Event("change", { bubbles: true })); },
+    // key(k): pressed and let go at once (menus, typing). holdKey(k, ms): held down while the game runs that long
+    // (movement read in an animation loop needs the key down across frames).
+    key: (key) => { keyEvent("keydown", key); keyEvent("keyup", key); },
+    holdKey: async (key, ms = 300) => { keyEvent("keydown", key); await sleep(ms); keyEvent("keyup", key); },
+    text: (s) => (s ? need(s).textContent : document.body ? document.body.innerText : "") || "",
+    rect: (s) => { const r = need(s).getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }; },
+    // A short fingerprint of what a canvas shows: compare two to prove the picture changed.
+    canvasHash: (s = "canvas") => { const d = pixels(need(s)); if (!d) return ""; let h = 0; for (let i = 0; i < d.length; i += 7) h = (h * 31 + d[i]) | 0; return h.toString(16); },
+    assert: (ok, message) => { asserts++; if (!ok) { failures.push(String(message || "")); throw new Error("Assertion failed: " + (message || "")); } },
+  };
+  // What a person would see at once that is wrong, checked after every test: a blank canvas, an empty or broken
+  // chart, a page wider than the window.
+  const draws = (svg) => svg.querySelector("path, rect, circle, line, polyline, polygon, text, ellipse, use, image, foreignObject");
+  const looks = () => {
+    const out = { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
+      scrollHeight: document.documentElement.scrollHeight, problems: [] };
+    if (out.scrollWidth > out.width + 2) out.problems.push("Horizontal overflow: " + out.scrollWidth + " px page, " + out.width + " px viewport.");
+    const seen = (n) => !n.checkVisibility || n.checkVisibility();
+    for (const c of $$("canvas").filter(seen)) {
+      if (!c.__kind) { out.problems.push("A canvas (" + c.width + "x" + c.height + ") has no drawing context."); continue; }
+      const d = pixels(c);
+      if (!c.width || !c.height) out.problems.push("A canvas has no size (" + c.width + "x" + c.height + ").");
+      else if (d) { let first = -1, same = true; for (let i = 0; i < d.length; i += 4 * 97) { const v = d[i] + 256 * d[i + 1] + 65536 * d[i + 2] + 16777216 * d[i + 3]; if (first < 0) first = v; else if (v !== first) { same = false; break; } }
+        if (same) out.problems.push("A canvas (" + c.width + "x" + c.height + "): its sampled pixels are all one colour."); }
+    }
+    for (const svg of $$("svg").filter(seen)) {
+      const r = svg.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) out.problems.push("An SVG has no size on the page.");
+      if (/NaN/.test(svg.outerHTML)) out.problems.push("An SVG's markup contains NaN.");
+      // an empty layer over another SVG that draws (Plotly's hover and drag layers) is no problem
+      else if (!draws(svg) && !(svg.parentElement && [...svg.parentElement.querySelectorAll("svg")].some((other) => other !== svg && draws(other)))) {
+        out.problems.push("An SVG draws nothing.");
+      }
+    }
+    return out;
+  };
+  // The app as it looks now, as a PNG data address: the page drawn through an SVG foreignObject (it loads nothing:
+  // the page's stylesheets go in as one <style> of their rules, and each picture in view as a data address), each
+  // canvas as the picture it shows, each field with what is typed in it.
+  const snapshot = async () => {
+    const w = innerWidth, h = innerHeight;
+    const clone = document.documentElement.cloneNode(true);
+    for (const source of [...clone.querySelectorAll("picture > source")]) source.remove(); // the <img> in it is drawn below
+    const pictures = [...clone.querySelectorAll("img")];
+    $$("img").forEach((img, i) => {
+      const copy = pictures[i];
+      if (!copy) return;
+      copy.removeAttribute("srcset");
+      copy.removeAttribute("loading");
+      const r = img.getBoundingClientRect();
+      if (!img.complete || !img.naturalWidth || !r.width || r.bottom < 0 || r.top > h || r.right < 0 || r.left > w) return;
+      try {
+        const c = document.createElement("canvas");
+        const scale = Math.min(1, 800 / img.naturalWidth);
+        c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        getContext.call(c, "2d").drawImage(img, 0, 0, c.width, c.height);
+        let clear = false; // any transparent pixel (a logo): PNG keeps it; a photo stays a smaller JPEG
+        try { const d = getContext.call(c, "2d").getImageData(0, 0, c.width, c.height).data; for (let k = 3; k < d.length; k += 4 * 7) if (d[k] < 250) { clear = true; break; } } catch {}
+        copy.setAttribute("src", clear ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.8));
+      } catch {}
+    });
+    let css = "";
+    for (const sheet of document.styleSheets) { try { css += [...sheet.cssRules].map((rule) => rule.cssText).join("\\n") + "\\n"; } catch {} }
+    for (const old of [...clone.querySelectorAll('link[rel~="stylesheet"], style')]) old.remove();
+    const rules = document.createElement("style");
+    // a clone would start its CSS animations again (from opacity 0, say): it is drawn as the elements are now
+    rules.textContent = css + "\\n*, *::before, *::after { animation: none !important; transition: none !important; }";
+    (clone.querySelector("head") || clone).append(rules);
+    const canvases = [...clone.querySelectorAll("canvas")];
+    $$("canvas").forEach((c, i) => {
+      const copy = canvases[i];
+      if (!copy) return;
+      const img = document.createElement("img");
+      try { img.src = c.toDataURL(); } catch {}
+      const r = c.getBoundingClientRect();
+      for (const a of c.attributes) if (a.name !== "width" && a.name !== "height") img.setAttribute(a.name, a.value);
+      img.setAttribute("style", (c.getAttribute("style") || "") + ";width:" + r.width + "px;height:" + r.height + "px");
+      copy.replaceWith(img);
+    });
+    const fields = [...clone.querySelectorAll("input, textarea, select")];
+    $$("input, textarea, select").forEach((n, i) => {
+      const copy = fields[i];
+      if (!copy) return;
+      if (n.type === "checkbox" || n.type === "radio") copy.toggleAttribute("checked", n.checked);
+      else if (n.tagName === "TEXTAREA") copy.textContent = n.value;
+      else if (n.tagName === "SELECT") [...copy.options].forEach((o, j) => o.toggleAttribute("selected", j === n.selectedIndex));
+      else copy.setAttribute("value", n.value);
+    });
+    for (const s of [...clone.querySelectorAll("script")]) s.parentNode.removeChild(s);
+    const xhtml = new XMLSerializer().serializeToString(clone);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><foreignObject x="0" y="0" width="100%" height="100%">' + xhtml + "</foreignObject></svg>";
+    const img = new Image();
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const context = getContext.call(canvas, "2d");
+    const ground = [document.body, document.documentElement].map((n) => n && getComputedStyle(n).backgroundColor)
+      .find((c) => c && c !== "transparent" && !/rgba\\(.*,\\s*0\\)$/.test(c)) || "#fff";
+    context.fillStyle = ground;
+    context.fillRect(0, 0, w, h);
+    context.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL("image/png");
+  };
+  addEventListener("message", async ({ data, source }) => {
+    if (source !== host || !data || data.frameTest !== 1) return;
+    let reply;
+    try {
+      // The script is the body of an async function. Written as a function itself ("async () => { ... }"), it is
+      // called: models often write it so, and it must run all the same.
+      const names = Object.keys(helpers), values = Object.values(helpers);
+      asserts = 0;
+      failures = [];
+      let expression = null;
+      try { expression = new Function(...names, "return (" + data.script.replace(/[;\\s]+$/, "") + "\\n);"); } catch {}
+      let value;
+      if (expression) {
+        value = await expression(...values);
+        if (typeof value === "function") value = await value();
+      } else {
+        value = await new Function(...names, "return (async () => {\\n" + data.script + "\\n})();")(...values);
+        if (typeof value === "function") value = await value(); // return async () => { ... }
+      }
+      reply = value === undefined ? { value: "", nothing: true } : { value: show(value) };
+      reply.asserts = asserts;
+      reply.failures = failures.slice(0, 10);
+    } catch (error) {
+      reply = { error: show(error) };
+    }
+    reply.text = (document.body ? document.body.innerText : "").slice(0, 4000);
+    try { reply.looks = looks(); } catch {}
+    if (data.shot) {
+      try { reply.shot = await Promise.race([snapshot(), sleep(5000).then(() => { throw new Error("it took too long"); })]); }
+      catch (error) { reply.shot_error = "The screenshot failed: " + show(error && error.message || error); }
+    }
+    send(Object.assign({ type: "tested" }, reply));
+  });
+})();
+})(${NATIVES});<\/script>`;
+addEventListener("message", async ({ data, source }) => {
+  if (source !== parent || typeof data?.html !== "string" || typeof data.net !== "string") return;
+  let source_ = data.html;
+  {
+    // What the HTML names by address (scripts, modules, styles, pictures) is loaded first, through the relay or (a
+    // relative address) from the chat's files, and named by blob: addresses, so it works and its scripts keep their
+    // order. With the web off, only the chat's files load; the rest fails as a blocked load.
+    (0, eval)(data.net); // frames/netshim.js: __installNet, __rewritePage and the rest
+    const waiting = new Map();
+    let asked = 0;
+    addEventListener("message", ({ data: answer, source: from }) => {
+      if (from !== parent || !answer || answer.frameNet !== 1) return;
+      const waiter = waiting.get(answer.id);
+      if (!waiter) return;
+      waiting.delete(answer.id);
+      if (answer.answer) waiter.resolve(answer.answer);
+      else waiter.reject(new Error(String(answer.error || "The request failed.")));
+    });
+    const ask = (request) => new Promise((resolve, reject) => {
+      asked += 1;
+      waiting.set(-asked, { resolve, reject });
+      parent.postMessage({ frameApp: 1, type: "net", id: -asked, request }, "*", request.body ? [request.body] : []);
+    });
+    try {
+      source_ = await __rewritePage(source_, __installNet(window, ask), location.href);
+    } catch (error) {
+      parent.postMessage({ frameApp: 1, type: "console", level: "warn", text: "Loading what the page names by address failed: " + error.message }, "*");
+    }
+  }
+  // After a leading doctype (before it, the page would fall into quirks mode), on the same line, so the app's
+  // own line numbers stay as they are (unless what it names was rewritten above).
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(source_);
+  // a site's page (saved with its address as its base): the frame takes on its path (the harness)
+  const site = /<base\b[^>]*\bhref\s*=\s*["']?(https?:\/\/[^"'\s>]+)/i.exec(source_);
+  const harness = HARNESS(data.net, site ? site[1].replace(/&amp;/g, "&") : "", data.storage);
+  const html = doctype ? doctype[0] + harness + source_.slice(doctype[0].length) : harness + source_;
+  document.open();
+  document.write(html);
+  document.close();
+}, { once: true });
+// path: the app's own address (/frames/app/<its path in the chat>), so relative addresses are those of its folder;
+// another path here means the app went to another page of the chat.
+parent.postMessage({ frameApp: 1, type: "ready", path: location.pathname }, "*");
+</script>

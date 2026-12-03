@@ -1,0 +1,23 @@
+[
+  {
+    "id": "shared",
+    "name": "Shared model",
+    "url": "https://models.example.org/v1",
+    "model": "model-name",
+    "key": "kept on the server: everyone can use this model without a key of their own",
+    "default": true,
+    "effort": {"field": "reasoning_effort", "values": ["low", "medium", "high"], "default": "medium"}
+  },
+  {
+    "id": "local",
+    "name": "Ollama on this machine",
+    "url": "http://127.0.0.1:11434/v1",
+    "note": "No key needed."
+  },
+  {
+    "id": "own-key",
+    "name": "Another API (your own key)",
+    "url": "https://api.example.org/v1",
+    "note": "Connect with your own key."
+  }
+]

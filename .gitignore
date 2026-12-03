@@ -1,0 +1,9 @@
+.env
+models.json
+web/vendor/
+site.json
+.env.*
+!.env.example
+*.bak
+.claude/settings.local.json
+CLAUDE.md
