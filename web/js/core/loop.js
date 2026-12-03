@@ -1,10 +1,10 @@
 // @ts-check
 /**
- * The agent loop: one turn of a chat, in the browser. The model writes a step; if it calls tools, they run here,
+ * The agent loop: one turn of a session, in the browser. The model writes a step; if it calls tools, they run here,
  * their results go back to it, and it writes the next step; until it answers without tools, Stop, a failure, or
  * MAX_STEPS. No DOM and no network: the caller passes the model step, the tools and listeners, and saves the turn.
  *
- * Every call is checked against the tools this chat offers before it runs (core/tools.js); one that does not fit
+ * Every call is checked against the tools this session offers before it runs (core/tools.js); one that does not fit
  * never runs, and the model gets the reason as its result, to fix its call. Calls run one after another (they share
  * the locked frames, and a later call may build on what an earlier one printed).
  *
@@ -186,7 +186,7 @@ async function runTool(tools, call, signal, newId) {
 }
 
 /**
- * A failure as the chat says it: the model's own errors (core/openai.js) keep their code, and the whole answer of an
+ * A failure as the session says it: the model's own errors (core/openai.js) keep their code, and the whole answer of an
  * API that answered with one (answer); anything else is a lost connection.
  * @param {unknown} error
  * @returns {{code: string, message: string, retryable: boolean, answer?: string}}

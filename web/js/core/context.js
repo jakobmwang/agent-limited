@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * How full a model's context is: the request of the next step, counted by what it holds (instructions and tools,
- * the chat's notes, messages, tool results, images), in tokens. Counted here from characters (and an image from its pixels);
+ * the session's notes, messages, tool results, images), in tokens. Counted here from characters (and an image from its pixels);
  * the model's own count of the last step (usage) calibrates it, so after each step it is the real number. No DOM, no
  * network.
  */
@@ -11,7 +11,7 @@ const PIXELS_PER_TOKEN = 784; // 28 x 28 pixels per token, as Qwen-VL counts; ot
 
 /**
  * @typedef {{instructions: number, notes: number, messages: number, results: number, images: number}} Parts
- *   notes: the chat's notes (NOTES.md), as the notes to the agent tell them (runtime/state.js)
+ *   notes: the session's notes (NOTES.md), as the notes to the agent tell them (runtime/state.js)
  * @param {any} request a Chat Completions request (core/openai.js buildRequest)
  * @param {number} [ratio] the model's tokens per counted token, from the last step
  * @returns {{total: number, parts: Parts, imageCount: number}}
@@ -23,15 +23,15 @@ export function estimate(request, ratio = 1) {
   let imageCount = 0;
   if (request.tools) chars.instructions += JSON.stringify(request.tools).length;
   for (const message of request.messages ?? []) {
-    if (message.role === "system") { // the instructions: the same text in every chat
+    if (message.role === "system") { // the instructions: the same text in every session
       chars.instructions += String(message.content ?? "").length;
       continue;
     }
     const where = message.role === "tool" ? "results" : "messages";
-    /** A text: what the agent was told of the chat's notes counts as those. @param {string} text */
+    /** A text: what the agent was told of the session's notes counts as those. @param {string} text */
     const count = (text) => {
       if (where === "messages" && text.startsWith("[Environment] ")) {
-        const notesAt = text.indexOf("\nChat notes (NOTES.md):\n");
+        const notesAt = text.indexOf("\nSession notes (NOTES.md):\n");
         const notes = notesAt < 0 ? 0 : text.length - notesAt;
         chars.notes += notes;
         chars.messages += text.length - notes;

@@ -1,7 +1,7 @@
 // @ts-check
 /**
- * The left rail: a new chat, and every chat kept in this browser grouped by date (each can be renamed or
- * deleted). Chats are plain links (#id), so they open in a new tab with a middle click like any link.
+ * The left rail: a new session, and every session kept in this browser grouped by date (each can be renamed or
+ * deleted). Sessions are plain links (#id), so they open in a new tab with a middle click like any link.
  */
 
 import { groupByDate } from "../core/history.js";
@@ -12,45 +12,45 @@ import { text } from "./strings.js";
 /** @typedef {import("./menu.js").Menus} Menus */
 /** @typedef {import("./theme.js").Theme} Theme */
 
-/** @typedef {import("../core/protocol.js").Chat} Chat */
+/** @typedef {import("../core/protocol.js").Session} Session */
 
 const PERIOD_NAMES = { today: text.periodToday, yesterday: text.periodYesterday, week: text.periodWeek, older: text.periodOlder };
 
 export class RailView {
   /**
-   * @param {{onOpen: (chatId: string | null) => void, onRename: (chatId: string, title: string) => Promise<boolean>,
-   *          onDelete: (chat: Chat) => void, menus: Menus}} options
+   * @param {{onOpen: (sessionId: string | null) => void, onRename: (sessionId: string, title: string) => Promise<boolean>,
+   *          onDelete: (session: Session) => void, menus: Menus}} options
    */
   constructor({ onOpen, onRename, onDelete, menus }) {
     this.onOpen = onOpen;
     this.onRename = onRename;
     this.onDelete = onDelete;
-    /** @type {Chat[]} */
-    this.chats = [];
+    /** @type {Session[]} */
+    this.sessions = [];
     /** @type {string | null} */
     this.current = null;
     this.renaming = "";
     this.menus = menus;
     this.stale = false; // the list changed while a menu or a rename was open: redraw once they close
 
-    const newChat = el("a", { href: "#", class: "rail-new" }, icon("plus"), el("span", {}, text.newChat));
-    this.newChat = newChat;
-    newChat.addEventListener("click", (event) => {
+    const newSession = el("a", { href: "#", class: "rail-new" }, icon("plus"), el("span", {}, text.newSession));
+    this.newSession = newSession;
+    newSession.addEventListener("click", (event) => {
       if (isPlainClick(event)) {
         event.preventDefault();
         this.onOpen(null);
       }
     });
-    this.list = el("nav", { class: "rail-chats", "aria-label": text.chats });
+    this.list = el("nav", { class: "rail-sessions", "aria-label": text.sessions });
     this.query = "";
     this.search = /** @type {HTMLInputElement} */ (el("input", { type: "search", class: "ui-rail-search",
-      placeholder: "Search chats", "aria-label": "Search chats" }));
+      placeholder: "Search sessions", "aria-label": "Search sessions" }));
     this.search.addEventListener("input", () => {
       this.query = this.search.value.trim().toLowerCase();
       this.#drawList();
     });
     this.element = el("div", { class: "rail-inner" },
-      el("div", { class: "rail-top" }, brand(), newChat, this.search),
+      el("div", { class: "rail-top" }, brand(), newSession, this.search),
       this.list);
   }
 
@@ -62,12 +62,12 @@ export class RailView {
   }
 
   /**
-   * @param {Chat[]} chats
+   * @param {Session[]} sessions
    * @param {string | null} current
-   * @param {Set<string>} [working] the chats whose agent is at work now (marked in the list)
+   * @param {Set<string>} [working] the sessions whose agent is at work now (marked in the list)
    */
-  update(chats, current, working = new Set()) {
-    this.chats = chats;
+  update(sessions, current, working = new Set()) {
+    this.sessions = sessions;
     this.current = current;
     this.working = working;
     // Redrawing would throw away a rename being typed, a menu being used, or the button a dialog gives focus back
@@ -92,56 +92,56 @@ export class RailView {
   }
 
   #drawList() {
-    this.search.hidden = this.chats.length < 4 && !this.query; // a few chats need no search
-    if (!this.chats.length) {
-      this.list.replaceChildren(el("p", { class: "rail-empty" }, text.noChats));
+    this.search.hidden = this.sessions.length < 4 && !this.query; // a few sessions need no search
+    if (!this.sessions.length) {
+      this.list.replaceChildren(el("p", { class: "rail-empty" }, text.noSessions));
       return;
     }
-    const shown = this.query ? this.chats.filter((chat) => chat.title.toLowerCase().includes(this.query)) : this.chats;
+    const shown = this.query ? this.sessions.filter((session) => session.title.toLowerCase().includes(this.query)) : this.sessions;
     if (!shown.length) {
-      this.list.replaceChildren(el("p", { class: "rail-empty" }, "No chat has that in its title."));
+      this.list.replaceChildren(el("p", { class: "rail-empty" }, "No matches"));
       return;
     }
     const groups = groupByDate(shown, new Date());
-    this.list.replaceChildren(...groups.map(({ period, chats }) => {
+    this.list.replaceChildren(...groups.map(({ period, sessions }) => {
       const id = `period-${period}`;
       return el("section", { class: "rail-group", "aria-labelledby": id },
         el("h2", { id, class: "rail-period" }, PERIOD_NAMES[period]),
-        el("ul", {}, ...chats.map((chat) => this.#item(chat))));
+        el("ul", {}, ...sessions.map((session) => this.#item(session))));
     }));
   }
 
-  /** @param {Chat} chat */
-  #item(chat) {
-    const title = chat.title || text.untitled;
-    if (this.renaming === chat.id) return el("li", { class: "rail-item is-renaming" }, this.#renameForm(chat, title));
-    const link = el("a", { href: `#${chat.id}`, class: "rail-link",
-      "aria-current": chat.id === this.current ? "page" : undefined }, title);
+  /** @param {Session} session */
+  #item(session) {
+    const title = session.title || text.untitled;
+    if (this.renaming === session.id) return el("li", { class: "rail-item is-renaming" }, this.#renameForm(session, title));
+    const link = el("a", { href: `#${session.id}`, class: "rail-link",
+      "aria-current": session.id === this.current ? "page" : undefined }, title);
     link.addEventListener("click", (event) => {
       if (isPlainClick(event)) {
         event.preventDefault();
-        this.onOpen(chat.id);
+        this.onOpen(session.id);
       }
     });
-    const button = el("button", { type: "button", class: "rail-more", "aria-label": `${text.chatActions}: ${title}` }, icon("more"));
+    const button = el("button", { type: "button", class: "rail-more", "aria-label": `${text.sessionActions}: ${title}` }, icon("more"));
     const actions = menu([
       [text.rename, () => {
-        this.renaming = chat.id;
+        this.renaming = session.id;
         this.#draw();
       }],
-      [text.delete, () => this.onDelete(chat)],
+      [text.delete, () => this.onDelete(session)],
     ]);
     this.menus.wire(button, actions);
-    const busy = this.working?.has(chat.id);
-    return el("li", { class: `rail-item menu-anchor${chat.id === this.current ? " is-current" : ""}${busy ? " is-working" : ""}`,
+    const busy = this.working?.has(session.id);
+    return el("li", { class: `rail-item menu-anchor${session.id === this.current ? " is-current" : ""}${busy ? " is-working" : ""}`,
       title: busy ? "The agent is working" : undefined }, link, button, actions);
   }
 
   /**
-   * @param {Chat} chat
+   * @param {Session} session
    * @param {string} title
    */
-  #renameForm(chat, title) {
+  #renameForm(session, title) {
     const input = /** @type {HTMLInputElement} */ (el("input", { type: "text", value: title, maxlength: "200", "aria-label": text.renameLabel }));
     const form = el("form", { class: "rail-rename" }, input);
     let done = false;
@@ -152,8 +152,8 @@ export class RailView {
       const value = input.value.trim();
       this.renaming = "";
       this.#draw(); // the old title until the server has the new one (the app redraws with what it saved)
-      if (refocus) this.#focusItem(chat.id);
-      if (save && value && value !== title) await this.onRename(chat.id, value);
+      if (refocus) this.#focusItem(session.id);
+      if (save && value && value !== title) await this.onRename(session.id, value);
     };
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -166,7 +166,7 @@ export class RailView {
         void finish(false);
       }
     });
-    // Focus left (a click on another chat, say): finish a moment later, so the click lands on the list as it was.
+    // Focus left (a click on another session, say): finish a moment later, so the click lands on the list as it was.
     input.addEventListener("blur", () => setTimeout(() => void finish(true, false), 150));
     queueMicrotask(() => {
       input.focus();
@@ -175,9 +175,9 @@ export class RailView {
     return form;
   }
 
-  /** @param {string} chatId */
-  #focusItem(chatId) {
-    const link = /** @type {HTMLElement | null} */ (this.list.querySelector(`a[href="${`#${chatId}`}"]`));
+  /** @param {string} sessionId */
+  #focusItem(sessionId) {
+    const link = /** @type {HTMLElement | null} */ (this.list.querySelector(`a[href="${`#${sessionId}`}"]`));
     link?.focus();
   }
 }

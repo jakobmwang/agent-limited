@@ -100,7 +100,7 @@ export function icon(name) {
 
 /**
  * What went wrong, as one line, and below it the whole answer that came (an API's error, as it came), folded:
- * the same everywhere an answer is shown (the chat, the model form). @param {string} message @param {string} answer
+ * the same everywhere an answer is shown (the session, the model form). @param {string} message @param {string} answer
  */
 export function answerView(message, answer) {
   return el("div", { class: "ui-answer" }, el("span", {}, message),

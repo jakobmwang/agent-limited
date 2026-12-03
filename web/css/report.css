@@ -1,4 +1,4 @@
-/* A page shown in a chat without apps (web/js/core/report.js). Pages embed this stylesheet inline, byte for byte
+/* A page shown in a session without apps (web/js/core/report.js). Pages embed this stylesheet inline, byte for byte
    with LF line endings.
    The report's own policy and the page's both authorize it by its hash; the model's own stylesheets are never
    kept. Reports use a light color scheme in either app theme. */

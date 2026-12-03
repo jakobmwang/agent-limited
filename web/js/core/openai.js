@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * OpenAI-compatible Chat Completions, the wire format of OpenAI, vLLM, Ollama and many others: the request built
- * from a chat's items, and the streamed answer read back as events (ModelEvent). No DOM and no network: the
+ * from a session's items, and the streamed answer read back as events (ModelEvent). No DOM and no network: the
  * runtime (runtime/model.js) sends the request through the model relay and feeds the answer's events in here.
  *
  * Reading the answer, piece by piece (each piece is the data of one Server-Sent Event):
@@ -57,7 +57,7 @@ export const OLD_STEPS = 6;
 const LONG = 3000; // characters
 
 /**
- * The request for one step of a chat.
+ * The request for one step of a session.
  * @param {{model: string, system: string, items: Item[], tools: object[], maxTokens?: number,
  *          reasoningField?: string | null, modelId?: string, vision?: boolean, apiItems?: boolean}} input
  *   model: the name the API knows the model by; tools: OpenAI function definitions (none for a title);
@@ -228,7 +228,7 @@ export class AnswerReader {
   #calls = new Map();
   #callPrefix;
 
-  /** @param {string} callPrefix makes up ids for calls an API sends without one: unique in the chat */
+  /** @param {string} callPrefix makes up ids for calls an API sends without one: unique in the session */
   constructor(callPrefix) {
     this.#callPrefix = callPrefix;
   }

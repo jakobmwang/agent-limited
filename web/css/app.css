@@ -167,7 +167,7 @@
     transition: background var(--fast) var(--ease);
   }
   .rail-new:hover { background: var(--hover); }
-  .rail-chats { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-2) var(--space-3); }
+  .rail-sessions { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-2) var(--space-3); }
   .rail-group ul { list-style: none; margin: 0; padding: 0; }
   .rail-period { font-size: 0.6875rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; color: var(--faint); margin: var(--space-5) var(--space-3) var(--space-1); }
   .rail-empty { color: var(--muted); font-size: 0.875rem; padding: var(--space-3); }
@@ -215,9 +215,9 @@
   /* --- the main area ------------------------------------------------------------------------------------ */
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100dvh; }
 
-  .chat-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-  .chat-header { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); min-height: 3.5rem; }
-  .chat-title { flex: 1; min-width: 0; margin: 0; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  .session-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .session-header { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); min-height: 3.5rem; }
+  .session-title { flex: 1; min-width: 0; margin: 0; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
   .rail-toggle {
     display: grid; place-items: center; width: 2.25rem; height: 2.25rem; flex: none;
     border: 0; background: transparent; color: var(--muted); border-radius: var(--radius-s);
@@ -238,8 +238,8 @@
   .jump .icon { width: 1rem; height: 1rem; }
   @keyframes rise { from { opacity: 0; transform: translate(-50%, 6px); } }
 
-  /* The empty chat */
-  /* in the middle of the chat's space, up and down */
+  /* The empty session */
+  /* in the middle of the session's space, up and down */
   .empty { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center;
     padding: var(--space-5); text-align: center; }
   .empty-title { font-size: 1.875rem; font-weight: 650; letter-spacing: -0.025em; margin-bottom: var(--space-2); }
@@ -409,11 +409,11 @@
   }
   .files-toggle:hover, .files-toggle[aria-expanded="true"] { background: var(--hover); color: var(--text); }
   .files-toggle .icon { width: 1.125rem; height: 1.125rem; }
-  .chat-view { position: relative; overflow: clip; } /* the closed files panel waits beyond its right edge */
-  /* The chat and, beside it on a wide screen, a file it opened (over it on a narrow one) */
+  .session-view { position: relative; overflow: clip; } /* the closed files panel waits beyond its right edge */
+  /* The session and, beside it on a wide screen, a file it opened (over it on a narrow one) */
   .workspace { display: flex; flex: 1; min-height: 0; }
   .workspace[hidden] { display: none; }
-  .workspace > .chat-view { flex: 1; min-width: 0; }
+  .workspace > .session-view { flex: 1; min-width: 0; }
   .viewer {
     flex: 0 0 min(50%, 56rem); min-width: 0; display: flex; flex-direction: column;
     background: var(--surface); border-left: 1px solid var(--line);
@@ -431,7 +431,7 @@
   }
   .report-line > span { flex: 1; min-width: 10rem; font-weight: 550; }
 
-  .chat-view.is-dropping .scroll-area { outline: 2px dashed var(--accent); outline-offset: -8px; border-radius: var(--radius-xl); }
+  .session-view.is-dropping .scroll-area { outline: 2px dashed var(--accent); outline-offset: -8px; border-radius: var(--radius-xl); }
 
   .notice { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-4) var(--space-6); margin-bottom: var(--space-4); }
 
@@ -495,7 +495,7 @@
     .viewer { position: fixed; inset: 0; z-index: 45; border-left: 0; }
   }
 
-  /* --- narrow screens: the chat list slides in over the page ------------------------------------------- */
+  /* --- narrow screens: the session list slides in over the page ------------------------------------------- */
   @media (max-width: 760px) {
     .shell, .shell.rail-collapsed { grid-template-columns: minmax(0, 1fr); }
     .rail-collapsed .rail { visibility: visible; }
@@ -508,7 +508,7 @@
     .rail-open .rail-backdrop { display: block; position: fixed; inset: 0; z-index: 39; background: rgb(0 0 0 / 0.35); }
 
     .files-toggle .files-label { display: none; } /* the icon and the count stay */
-    .chat-header, .dock { padding-inline: var(--space-3); }
+    .session-header, .dock { padding-inline: var(--space-3); }
     .transcript { padding-inline: var(--space-3); }
     .rail-more { opacity: 1; }
     .empty { padding-inline: var(--space-3); }

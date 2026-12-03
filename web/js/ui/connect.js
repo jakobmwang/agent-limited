@@ -38,13 +38,13 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
     placeholder: "https://models.example.org/v1", spellcheck: "false", value: initial?.url ?? "" });
   const had = initial ? keyOf(initial) : ""; // the key this page has for it now
   const key = input({ type: "password", name: "password", id: "ui-model-key", autocomplete: "current-password",
-    placeholder: initial?.keyed && !had ? "This page does not have it now: asked for when needed" : "Empty if the API needs none" });
+    placeholder: initial?.keyed && !had ? "Asked for when needed" : "Optional" });
   key.value = had;
 
   // The model: chosen from the API's list, or typed (the API lists none, or the person chooses "Type a name").
   const select = /** @type {HTMLSelectElement} */ (el("select", { id: "ui-model-pick" }));
   const typed = input({ type: "text", id: "ui-model-typed", spellcheck: "false", autocomplete: "off",
-    placeholder: "The model's name, as its API calls it", value: initial?.model ?? "" });
+    placeholder: "Model name", value: initial?.model ?? "" });
   const modelLabel = el("label", { for: "ui-model-typed" }, "Model");
   const modelField = el("div", { class: "field" }, modelLabel, select, typed);
   select.hidden = true;
@@ -56,7 +56,7 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
     radio.checked = (initial?.api === "responses") === (value === "responses");
     return { radio, row: el("label", { class: "ui-radio" }, radio, el("span", {}, path)) };
   };
-  const chatApi = api("chat", "/chat/completions");
+  const sessionApi = api("session", "/chat/completions");
   const responsesApi = api("responses", "/responses");
   const name = input({ type: "text", id: "ui-model-label", maxlength: "60", value: initial && initial.name !== initial.model ? initial.name : "",
     placeholder: initial?.model ?? "The model's name" });
@@ -71,7 +71,7 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
   const start = input({ type: "text", id: "ui-model-start", spellcheck: "false", autocomplete: "off",
     placeholder: "Default", value: initial?.effortSpec?.default ?? "" });
   const advanced = /** @type {HTMLDetailsElement} */ (el("details", { class: "ui-advanced" }, el("summary", {}, "Advanced"),
-    el("fieldset", { class: "ui-api" }, el("legend", {}, "API"), el("div", { class: "ui-radio-row" }, chatApi.row, responsesApi.row)),
+    el("fieldset", { class: "ui-api" }, el("legend", {}, "API"), el("div", { class: "ui-radio-row" }, sessionApi.row, responsesApi.row)),
     field("Name in the menu", name),
     field("Context window (tokens)", context, contextNote),
     el("label", { class: "ui-check" }, vision, el("span", {}, "Sees images")),
@@ -79,10 +79,7 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
       field("Reasoning field", effortField),
       field("Levels", levels),
       field("Starts at", start)),
-    el("p", { class: "ui-note ui-effort-note" }, "The field the request sets the thinking with (a dot for one inside "
-      + "another: reasoning.effort), and its levels, separated by commas, least thinking first. The menu beside the "
-      + "model offers the levels, and Default (nothing sent) unless Starts at names a level; titles and summaries use "
-      + "the first level. Empty: no menu, nothing sent.")));
+    el("p", { class: "ui-note ui-effort-note" }, "Field and levels, lowest first. Empty: no effort menu.")));
 
   const status = el("div", { class: "ui-connect-status", role: "status" });
   const submit = el("button", { type: "submit", class: "button button-primary" }, initial ? "Save" : "Add");
@@ -121,7 +118,7 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
       offerList.hidden = false;
       offerList.replaceChildren(el("p", { class: "ui-presets-label" }, "Offered here"), ...list.map((one) => {
         const button = el("button", { type: "button", class: "ui-preset" }, el("span", { class: "ui-model-name" }, one.name),
-          el("span", { class: "ui-note" }, [one.note, one.shared ? "Ready to use: no key needed." : "Needs your own key."].filter(Boolean).join(" ")));
+          el("span", { class: "ui-note" }, [one.note, one.shared ? "No key needed." : "Needs your own key."].filter(Boolean).join(" ")));
         button.addEventListener("click", async () => {
           if (one.shared) { // the installation has its key: connect at once
             say(`Connecting to ${one.name}…`);
@@ -138,7 +135,7 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
           if (one.context) context.value = String(one.context);
           contextTouched = Boolean(one.context);
           if (typeof one.vision === "boolean") vision.checked = one.vision;
-          (one.api === "responses" ? responsesApi : chatApi).radio.checked = true;
+          (one.api === "responses" ? responsesApi : sessionApi).radio.checked = true;
           effortField.value = one.effort?.field ?? "";
           levels.value = one.effort?.values.join(", ") ?? "";
           start.value = one.effort?.default ?? "";
@@ -174,15 +171,15 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
     // Edit, the saved model, no list (yet): its saved window stays
     const kept = contextTouched || (initial && !models && modelId() === initial.model);
     if (!kept) context.value = String(listed ?? DEFAULT_CONTEXT);
-    contextFrom = kept ? "" : listed ? "From the API's model list. " : "The API's model list does not give it. ";
+    contextFrom = kept ? "" : listed ? "From the API. " : "Not given by the API. ";
     describeContext();
   };
   let contextFrom = "";
-  /** What the window does here: it is not sent; the chat is compacted at COMPACT_AT of it. */
+  /** What the window does here: it is not sent; the session is compacted at COMPACT_AT of it. */
   const describeContext = () => {
     const tokens = Math.round(Number(context.value));
-    contextNote.textContent = `${contextFrom}Not sent to the model: the chat is compacted when it reaches `
-      + `${COMPACT_AT * 100}% of it${tokens >= 1024 ? ` (${Math.round(tokens * COMPACT_AT).toLocaleString("en")} tokens)` : ""}.`;
+    contextNote.textContent = `${contextFrom}Compacts at ${COMPACT_AT * 100}%`
+      + `${tokens >= 1024 ? ` (${Math.round(tokens * COMPACT_AT).toLocaleString("en")} tokens)` : ""}.`;
   };
   describeContext();
   select.addEventListener("change", () => {
@@ -214,7 +211,7 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
 
   /** @param {string} at the address and key asked with @returns {Promise<"listed" | "type" | "same">} */
   const ask = async (at) => {
-    say("Asking the API for its models…");
+    say("Loading models…");
     let result;
     try {
       result = await listModels(address(), key.value);
@@ -241,12 +238,12 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
     select.hidden = true;
     showModel();
     if ("models" in result) {
-      say("The API lists no models: type the model's name.");
+      say("No models listed. Type the name.");
       return "type";
     }
     // no list: what came instead, as it came; the model's name can be typed (or the address or key changed)
     status.replaceChildren(answerView(result.problem.message, result.problem.answer),
-      el("span", { class: "ui-note" }, "Type the model's name above, or change the address or key."));
+      el("span", { class: "ui-note" }, "Type the model name, or check address and key."));
     status.classList.add("is-bad");
     return "type";
   };
@@ -255,10 +252,7 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
 
   const form = /** @type {HTMLFormElement} */ (el("form", { class: "ui-connect-form", autocomplete: "on", novalidate: true },
     intro ? el("h1", {}, "Connect a model") : el("h2", {}, initial ? `Edit ${initial.name}` : "Add a model"),
-    intro ? el("p", { class: "ui-connect-lead" }, "The agent runs in your browser and thinks with a model you connect: any "
-      + "API that speaks OpenAI's Chat Completions or Responses (vLLM, Ollama, OpenAI, Azure and others). The address "
-      + "stays in this browser. The key is kept by this page until it is closed or reloaded; your password manager can "
-      + "keep it.") : null,
+    intro ? el("p", { class: "ui-connect-lead" }, "Connect an API that speaks OpenAI Chat Completions or Responses.") : null,
     offerList,
     field("API address", url, "Usually ends in /v1."),
     field("API key", key),
@@ -279,37 +273,37 @@ export function connectForm({ initial = null, onDone, onCancel, onRemove, intro 
       const outcome = await list();
       // listed just now: the person chooses among several (a model already chosen that the list has stays chosen)
       if (outcome === "listed" && models && models.length > 1 && !models.some((m) => m.id === before)) {
-        say(`The API lists ${models.length} models: choose one, then ${submit.textContent}.`);
+        say(`${models.length} models`);
         select.focus();
         return;
       }
       const id = modelId();
       if (!id) {
-        if (outcome !== "type") refuse(typed, "Type the model's name, as its API calls it."); // else: the answer is shown
+        if (outcome !== "type") refuse(typed, "Type the model name."); // else: the answer is shown
         return;
       }
       const field = effortField.value.trim();
       const values = [...new Set(levels.value.split(",").map((v) => v.trim()).filter(Boolean))];
       if (field && !FIELD_NAME.test(field)) {
-        refuse(effortField, "A request field's name: letters, digits, _ and -, with a dot for one inside another.");
+        refuse(effortField, "Letters, digits, _ and -. A dot for a nested field.");
         return;
       }
       if (field && !values.length) {
-        refuse(levels, "Give this field's levels, or empty the field.");
+        refuse(levels, "Add levels, or clear the field.");
         return;
       }
       if (!field && values.length) {
-        refuse(effortField, "Name the field these levels are for, or empty the levels.");
+        refuse(effortField, "Add the field, or clear the levels.");
         return;
       }
       const first = start.value.trim();
       if (first && !values.includes(first)) {
-        refuse(start, values.length ? "One of the levels, or empty (Default)." : "Give the levels first, or empty this.");
+        refuse(start, values.length ? "A level, or empty." : "Add levels first, or clear this.");
         return;
       }
       const window = Math.round(Number(context.value));
       if (!(window >= 1024)) {
-        refuse(context, "A number of tokens, at least 1024.");
+        refuse(context, "At least 1024.");
         return;
       }
       // the key: as typed; one this page had and the person emptied is gone; one it did not have stays asked for

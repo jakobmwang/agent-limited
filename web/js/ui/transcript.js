@@ -10,7 +10,7 @@
  * A tool call is a card that follows the call's real life in this browser: being written, waiting, running,
  * done (with its time), failed or stopped. Its code and output are folded; a chart it returned is shown below
  * the fold as an image (an SVG in an <img> runs no script and loads nothing), live and after a reload. What a
- * call did with the chat's files (read or wrote a file) is listed on its card, each file a button that opens it; a
+ * call did with the session's files (read or wrote a file) is listed on its card, each file a button that opens it; a
  * file a call wrote gets a line with Run or Show.
  */
 
@@ -21,21 +21,21 @@ import { renderMarkdown } from "./markdown-view.js";
 import { text } from "./strings.js";
 
 /**
- * @typedef {import("../core/chat.js").ChatState} ChatState
- * @typedef {import("../core/chat.js").Message} Message
- * @typedef {import("../core/chat.js").AssistantMessage} AssistantMessage
- * @typedef {import("../core/chat.js").ToolView} ToolView
+ * @typedef {import("../core/session.js").SessionState} SessionState
+ * @typedef {import("../core/session.js").Message} Message
+ * @typedef {import("../core/session.js").AssistantMessage} AssistantMessage
+ * @typedef {import("../core/session.js").ToolView} ToolView
  */
 
 const AT_BOTTOM_PX = 48;
 
 /**
- * What the person can do from the transcript: open a file of the chat, edit their last message, have the last
+ * What the person can do from the transcript: open a file of the session, edit their last message, have the last
  * answer written again.
  * @typedef {{openFile?: (file: {path: string}) => void, editMessage?: (id: string) => void, retry?: () => void,
  *            runs?: () => boolean, system?: () => {prompt: string, tools: string[]}}} Actions
- *   runs: whether the chat's HTML files run (Full web), or are shown as pages; system: the instructions and the tools
- *   (each "name: description") the agent gets at every step, shown first in the chat
+ *   runs: whether the session's HTML files run (Unlimited), or are shown as pages; system: the instructions and the tools
+ *   (each "name: description") the agent gets at every step, shown first in the session
  * @typedef {{actions: Actions | null}} View
  */
 
@@ -104,7 +104,7 @@ export class TranscriptView {
   }
 
   /**
-   * @param {ChatState | null} state
+   * @param {SessionState | null} state
    * @param {"all" | "live"} change
    */
   update(state, change) {
@@ -117,16 +117,16 @@ export class TranscriptView {
   }
 
   /**
-   * Draw every message anew (none kept as drawn): what they show changed without them (the chat's level or sites,
+   * Draw every message anew (none kept as drawn): what they show changed without them (the session's level or sites,
    * which decide whether a refused call offers Allow).
-   * @param {ChatState | null} state
+   * @param {SessionState | null} state
    */
   refresh(state) {
     this.saved.clear();
     this.#drawAll(state);
   }
 
-  /** Another chat is opened: what was unfolded or timed in this one does not carry over. */
+  /** Another session is opened: what was unfolded or timed in this one does not carry over. */
   forget() {
     this.opened.clear();
     this.thought.clear();
@@ -140,7 +140,7 @@ export class TranscriptView {
     this.#follow();
   }
 
-  /** @param {ChatState | null} state */
+  /** @param {SessionState | null} state */
   #drawAll(state) {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.timer);
@@ -161,7 +161,7 @@ export class TranscriptView {
       return node;
     });
     if (state.unsaved.length) {
-      // Turns that could not be saved (the chat changed elsewhere): after the chat, marked, until it is read again.
+      // Turns that could not be saved (the session changed elsewhere): after the session, marked, until it is read again.
       nodes.push(el("p", { class: "unsaved-label" }, text.notSaved));
       state.unsaved.forEach((message, index) => {
         const key = keyOf(message);
@@ -174,7 +174,7 @@ export class TranscriptView {
       });
     }
     this.saved = keep;
-    // First in every chat: what the agent is given at every step, the instructions and the tools, folded.
+    // First in every session: what the agent is given at every step, the instructions and the tools, folded.
     const system = state.messages.length ? this.view.actions?.system?.() : null;
     if (system) {
       const key = `${system.prompt.length}:${system.tools.length}`;
@@ -182,7 +182,7 @@ export class TranscriptView {
         this.systemKey = key;
         this.systemNode = el("article", { class: "ui-told ui-system", "data-slot": "system" },
           el("details", { "data-fold": "system", open: this.opened.has("system") },
-            el("summary", { title: "The instructions and tools the agent gets at every step: open to read them" },
+            el("summary", { title: "System prompt and tools" },
               el("span", {}, `System prompt · ${system.tools.length} tools`)),
             el("pre", { class: "ui-told-more" }, `${system.prompt}\n\nTools:\n${system.tools.join("\n\n")}`)));
       }
@@ -211,7 +211,7 @@ export class TranscriptView {
     this.#follow();
   }
 
-  /** @param {ChatState} state */
+  /** @param {SessionState} state */
   #scheduleLive(state) {
     if (this.frame || this.timer) return;
     // Long replies cost more to draw: wait a few times the last drawing's cost between draws (a quarter of a
@@ -339,23 +339,23 @@ function keyOf(message) {
 }
 
 /**
- * A note from before notes had a label: its lines in a few words ("Web level: Full web (…)." → "Changed to Full web").
+ * A note from before notes had a label: its lines in a few words ("Level: Unlimited (…)." → "Changed to Unlimited").
  * @param {string} text
  */
 function noteLabel(text) {
   const lines = text.split("\n");
-  const level = lines.map((line) => /^Web level: ([^(.]+)/.exec(line)?.[1].trim()).find(Boolean);
-  // all of it (a chat's start, after a compaction): its settings; else what changed
+  const level = lines.map((line) => /^Level: ([^(.]+)/.exec(line)?.[1].trim()).find(Boolean);
+  // all of it (a session's start, after a compaction): its settings; else what changed
   if (level && lines.some((line) => line.startsWith("Files: "))) return `Settings: ${level}`;
   const words = lines.map((line) => {
-    if (line.startsWith("Web level: ")) return `Changed to ${level}`;
+    if (line.startsWith("Level: ")) return `Changed to ${level}`;
     const allowed = /The user allowed (.+)\.$/.exec(line)?.[1];
     if (line.startsWith("Allowed sites: ")) return allowed ? `Allowed ${allowed}` : "Allowed sites changed";
-    const others = /^Other chats: (on|off)/.exec(line);
-    if (others) return `Read other chats: ${others[1]}`;
+    const others = /^Other sessions: (on|off)/.exec(line);
+    if (others) return `Read other sessions: ${others[1]}`;
     if (line.startsWith("Credentials: ")) return "Credentials changed";
     if (line.startsWith("Files: ")) return "Files changed";
-    return line.startsWith("Chat notes") ? "NOTES.md changed" : "";
+    return line.startsWith("Session notes") ? "NOTES.md changed" : "";
   }).filter(Boolean);
   return words.join(" · ") || "Settings";
 }
@@ -372,7 +372,7 @@ function messageNode(message, index, opened, thought, view) {
     const fold = `note:${message.id}`;
     return el("article", { class: "ui-told" },
       el("details", { "data-fold": fold, open: opened.has(fold) },
-        el("summary", { title: "What the agent was told: open to read it all" }, el("span", {}, message.label || noteLabel(message.text))),
+        el("summary", { title: "Sent to the agent" }, el("span", {}, message.label || noteLabel(message.text))),
         el("pre", { class: "ui-told-more" }, `[Environment] ${message.text}`)));
   }
   if (message.kind === "compaction") {
@@ -380,8 +380,7 @@ function messageNode(message, index, opened, thought, view) {
     return el("article", { class: "ui-compaction" },
       el("details", {},
         el("summary", {}, `${message.auto ? "Context compacted by itself" : "Context compacted"}${before}`),
-        el("p", { class: "ui-note" }, "From here on the model reads this summary in place of the conversation above. "
-          + "The files are unchanged."),
+        el("p", { class: "ui-note" }, "The model reads this summary in place of the above."),
         el("div", { class: "prose" }, renderMarkdown(message.summary))));
   }
   if (message.kind === "user") {
@@ -473,7 +472,7 @@ function copyButton(source, retry) {
  * @param {string} id @param {(id: string) => void} onEdit
  */
 function editButton(id, onEdit) {
-  const button = el("button", { type: "button", class: "ui-edit", title: "Edit this message and send it again" }, "Edit");
+  const button = el("button", { type: "button", class: "ui-edit", title: "Edit" }, "Edit");
   button.addEventListener("click", () => onEdit(id));
   return el("div", { class: "ui-edit-row" }, button);
 }
@@ -506,7 +505,7 @@ function toolParts(tool, index, writing, opened, view) {
 }
 
 /**
- * What a run_js call did with the chat's files: one line each, a file a button that opens it.
+ * What a run_js call did with the session's files: one line each, a file a button that opens it.
  * @param {import("../core/runjs.js").StoredFiles} files
  * @param {View} view
  */
@@ -642,7 +641,7 @@ function cardParts(tool, index, writing, opened, view) {
   try {
     src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stored.svg.toWellFormed())}`;
   } catch {
-    return [card]; // a chart that cannot be shown never stops the rest of the chat from being drawn
+    return [card]; // a chart that cannot be shown never stops the rest of the session from being drawn
   }
   return [card, el("img", { class: "tool-chart", "data-slot": `chart:${tool.id}`, alt: text.chartAlt, src })];
 }
@@ -718,7 +717,7 @@ function toolCard(tool, index, opened, label, state) {
  */
 function thumbnail(image) {
   const src = `data:${image.mime};base64,${image.data}`;
-  const button = el("button", { type: "button", class: "ui-thumb", title: `${image.label} (${image.width}×${image.height}): click to see it whole` },
+  const button = el("button", { type: "button", class: "ui-thumb", title: `${image.label} (${image.width}×${image.height})` },
     el("img", { src, alt: image.label, loading: "lazy" }));
   button.addEventListener("click", () => {
     const close = el("button", { type: "button", class: "button button-small", autofocus: true }, "Close");

@@ -51,7 +51,7 @@ function hashesOf(name) {
   return hashes;
 }
 
-// The report stylesheet's hash: a page of a chat without apps (web/js/core/report.js) is shown through srcdoc, which
+// The report stylesheet's hash: a page of a session without apps (web/js/core/report.js) is shown through srcdoc, which
 // keeps the page's policy, so the page allows that one stylesheet inline (its text with LF line ends, as the HTML
 // parser gives it).
 let reportStyle = { mtime: -1, hash: "" };
@@ -136,7 +136,7 @@ function fileOf(pathname) {
 }
 
 // An app that leaves its page for a relative address (location.href = "about.html") lands on /frames/about.html,
-// which is not a file here: this page tells the parent page where it went, so it can show that file of the chat.
+// which is not a file here: this page tells the parent page where it went, so it can show that file of the session.
 const ARRIVED = 'parent.postMessage({ frameApp: 1, type: "arrived", url: location.href }, "*");';
 const ARRIVED_CSP = ["default-src 'none'", `script-src 'sha256-${createHash("sha256").update(ARRIVED).digest("base64")}'`,
   "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'"].join("; ");
@@ -178,7 +178,7 @@ function logoSource(logo) {
 const escapeHtml = (text) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 function serveFile(request, response, url) {
-  // An app runs at /frames/app/<its path in the chat>: the app frame, so its relative addresses are of its folder.
+  // An app runs at /frames/app/<its path in the session>: the app frame, so its relative addresses are of its folder.
   const asApp = url.pathname.startsWith("/frames/app/");
   const file = fileOf(asApp ? "/frames/app.html" : url.pathname);
   if (!file && url.pathname.startsWith("/frames/")) {

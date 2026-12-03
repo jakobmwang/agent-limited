@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * A short message ("Copied.", "web.html is shown."), read out to screen readers, gone after a moment. It shows
- * above the message box, in the middle of the chat (setToastHost), or at the bottom of the screen before there is one.
+ * above the message box, in the middle of the session (setToastHost), or at the bottom of the screen before there is one.
  */
 
 import { el, icon } from "./dom.js";

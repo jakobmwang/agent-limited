@@ -61,7 +61,7 @@ var __installNet = (scope, ask, baseAddress) => {
     try {
       url = new URL(url, base()).href;
     } catch {
-      throw new TypeError("Failed to fetch: " + JSON.stringify(url) + " is not a web address: fetch() needs a whole one (https://…); fs.readFile(path) reads a file of the chat.");
+      throw new TypeError("Failed to fetch: " + JSON.stringify(url) + " is not a web address: fetch() needs a whole one (https://…); fs.readFile(path) reads a file of the session.");
     }
     if (/^(blob|data):/i.test(url) && nativeFetch) return nativeFetch(request || url, init);
     if (signal && signal.aborted) throw signal.reason !== undefined ? signal.reason : aborted();

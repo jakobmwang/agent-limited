@@ -1,8 +1,8 @@
 // @ts-check
 /**
- * Compaction: the conversation so far, summarized by the model, so a long chat goes on in a context that is not
+ * Compaction: the conversation so far, summarized by the model, so a long session goes on in a context that is not
  * full. The summary becomes a compaction item; from then on the model gets it in place of everything before it
- * (core/openai.js). The person still sees the whole chat.
+ * (core/openai.js). The person still sees the whole session.
  *
  * @typedef {import("../core/protocol.js").Item} Item
  * @typedef {import("../core/protocol.js").CompactionItem} CompactionItem
@@ -41,8 +41,8 @@ export function focusLimit(contextWindow, ratio = 1) {
 /**
  * @param {{items: Item[], model: string, extra?: object, signal?: AbortSignal, focus?: string,
  *          contextWindow: number, ratio?: number, reserve?: number}} input
- *   items: the chat so far (from its last compaction on is what is summarized); focus: what the person asked
- *   the summary to keep; ratio: the chat's tokens per counted token (core/context.js); reserve: the tokens of the
+ *   items: the session so far (from its last compaction on is what is summarized); focus: what the person asked
+ *   the summary to keep; ratio: the session's tokens per counted token (core/context.js); reserve: the tokens of the
  *   step after the summary without it (the instructions and the message kept after it)
  * @returns {Promise<string>} the summary
  */
@@ -65,7 +65,7 @@ export async function summarize({ items, model, extra = {}, signal, focus = "", 
   return summary;
 }
 
-/** The chat as text lines, one per item, long ones cut. @param {Item[]} items @returns {string[]} */
+/** The session as text lines, one per item, long ones cut. @param {Item[]} items @returns {string[]} */
 function render(items) {
   const cut = (/** @type {string} */ text, /** @type {number} */ max) => (text.length > max
     ? `${text.slice(0, max * 0.7)}\n[… ${text.length - max} characters left out …]\n${text.slice(-max * 0.3)}` : text);

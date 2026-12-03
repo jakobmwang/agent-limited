@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * What a fetch_url call leaves in the chat: a small, versioned JSON object, like run_js's and render_html's.
+ * What a fetch_url call leaves in the session: a small, versioned JSON object, like run_js's and render_html's.
  *   {"fetch_url": 1, "status": "ok", "url": "...", "http_status": 200, "type": "text/html", "title": "...",
  *    "text": "...", "chars": 12345, "truncated": false, "hidden": 2, "styles": ["https://.../site.css"],
  *    "styles_missed": ["https://.../print.css"]}
@@ -18,7 +18,7 @@ export const RESULT_VERSION = 1;
  *            title?: string, text?: string, chars?: number, truncated?: boolean, hidden?: number,
  *            location?: string, error?: string, styles?: string[], styles_missed?: string[], scripts_ran?: boolean,
  *            from?: number, next?: number, find?: string, matches?: number, note?: string, part?: string}} FetchResult
- *   scripts_ran (at Full web): whether the page's scripts ran before it was read; from, next: where the text given
+ *   scripts_ran (at Unlimited): whether the page's scripts ran before it was read; from, next: where the text given
  *   starts, and where to read on (read_url); find, matches: the words looked for, and how many passages hold them
  */
 

@@ -85,16 +85,13 @@ export function credentialsDialog(onClose) {
     close.addEventListener("click", () => dialog.close());
     body.replaceChildren(
       el("h2", {}, "Credentials"),
-      el("p", { class: "ui-connect-lead" }, "Keys, tokens and passwords for the agent's requests. The agent writes "
-        + "{{name}}; this page puts the value in, only in requests to the addresses you name, so the agent never sees "
-        + "it. A value is kept until the page is closed or reloaded, then asked for when it is needed (your password "
-        + "manager can keep it)."),
+      el("p", { class: "ui-connect-lead" }, "The agent writes {{name}}. The value is added only for the listed addresses."),
       list.length ? el("ul", { class: "ui-credential-list" }, ...list.map((credential) => {
         const edit = el("button", { type: "button", class: "button button-small button-quiet" }, "Edit");
         edit.addEventListener("click", () => showForm(credential));
         const remove = el("button", { type: "button", class: "button button-small button-quiet button-danger-text" }, "Remove");
         remove.addEventListener("click", () => askDialog(document.body, { title: `Remove {{${credential.name}}}?`,
-          confirm: "Remove", danger: true, body: "This browser forgets it: the agent's requests no longer get its value.",
+          confirm: "Remove", danger: true, body: "It is deleted from this browser.",
           onConfirm: async () => {
             removeCredential(credential.name);
             showList();
@@ -127,9 +124,8 @@ export function credentialsDialog(onClose) {
     const form = /** @type {HTMLFormElement} */ (el("form", { class: "ui-connect-form", autocomplete: "on" },
       el("h2", {}, initial ? `Credential: ${initial.name}` : "Add a credential"),
       field("Name", name, "The agent writes it as {{name}}."),
-      field("For the addresses", hosts, "Only requests to these get the value: api.example.org, or *.example.org for all under it."),
-      field("Value", value, "The key, token or password. You can leave it empty: it is asked for when it is needed. "
-        + "It goes only over https, into the path, query, a header or the body (not the host name)."),
+      field("For the addresses", hosts, "api.example.org or *.example.org"),
+      field("Value", value, "Optional. Sent only over https."),
       problem, el("div", { class: "form-actions" }, back, save)));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -137,7 +133,7 @@ export function credentialsDialog(onClose) {
       const parsed = parseHosts(hosts.value);
       const clash = !initial || initial.name !== name.value.trim()
         ? credentials().some((c) => c.name === name.value.trim()) : false;
-      problem.textContent = wrong || parsed.problem || (clash ? `There is a credential named ${name.value.trim()} already.` : "");
+      problem.textContent = wrong || parsed.problem || (clash ? `${name.value.trim()} already exists.` : "");
       problem.hidden = !problem.textContent;
       if (problem.textContent) return;
       try {

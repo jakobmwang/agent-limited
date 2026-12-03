@@ -5,7 +5,7 @@
 // The app frame: where an HTML file the agent made runs, scripts and all. It sits in
 // <iframe sandbox="allow-scripts allow-forms"> with no origin of its own (it cannot reach the page's storage),
 // and its policy (server/serve.mjs) lets it load and send nothing by itself: what it asks of the web, and of the
-// chat's files by relative address, goes to the page as messages (frames/netshim.js). The page sends the app's HTML
+// session's files by relative address, goes to the page as messages (frames/netshim.js). The page sends the app's HTML
 // once; this frame writes it into itself with a small harness first, which reports console output, errors and
 // blocked loads to the page, and runs the agent's test script on request.
 "use strict";
@@ -103,7 +103,7 @@ ${net.replace(/<\/script/gi, "<\\/script")}
     if (!link) return;
     const raw = typeof link.href === "string" ? link.href : (link.href && link.href.baseVal) || link.getAttributeNS(XLINK, "href") || "";
     const linkHref = new URL(raw, document.baseURI).href;
-    // A download the app makes (blob:, data:, a file of the chat): read here and saved by the page (this frame
+    // A download the app makes (blob:, data:, a file of the session): read here and saved by the page (this frame
     // cannot save files itself), or noted during the agent's test.
     if (link.hasAttribute("download") && (!__offPage(linkHref, document.baseURI) || new URL(linkHref).origin === location.origin)) {
       event.preventDefault();
@@ -122,7 +122,7 @@ ${net.replace(/<\/script/gi, "<\\/script")}
     return null;
   };
   // The frame has no origin, so the browser refuses it localStorage and sessionStorage: apps get stand-ins. The
-  // localStorage one starts from what the page kept for this app (its file in this chat) and tells the page each
+  // localStorage one starts from what the page kept for this app (its file in this session) and tells the page each
   // change, so a to-do list or a high score is there when the app opens again; sessionStorage lasts as long as
   // the app runs. A downloaded app has the browser's own.
   // Cookies likewise (a site's page reads document.cookie, which throws in a frame without an origin): kept in memory,
@@ -374,8 +374,8 @@ addEventListener("message", async ({ data, source }) => {
   let source_ = data.html;
   {
     // What the HTML names by address (scripts, modules, styles, pictures) is loaded first, through the relay or (a
-    // relative address) from the chat's files, and named by blob: addresses, so it works and its scripts keep their
-    // order. With the web off, only the chat's files load; the rest fails as a blocked load.
+    // relative address) from the session's files, and named by blob: addresses, so it works and its scripts keep their
+    // order. With the web off, only the session's files load; the rest fails as a blocked load.
     (0, eval)(data.net); // frames/netshim.js: __installNet, __rewritePage and the rest
     const waiting = new Map();
     let asked = 0;
@@ -409,7 +409,7 @@ addEventListener("message", async ({ data, source }) => {
   document.write(html);
   document.close();
 }, { once: true });
-// path: the app's own address (/frames/app/<its path in the chat>), so relative addresses are those of its folder;
-// another path here means the app went to another page of the chat.
+// path: the app's own address (/frames/app/<its path in the session>), so relative addresses are those of its folder;
+// another path here means the app went to another page of the session.
 parent.postMessage({ frameApp: 1, type: "ready", path: location.pathname }, "*");
 </script>

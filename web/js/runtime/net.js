@@ -2,7 +2,7 @@
 /**
  * The web, for what runs in the sandboxes: the code frame's fetch() and an app's loads and requests. Nothing there
  * can reach the network itself (each frame's policy forbids it), so every request it makes is caught there and
- * handed to this page, which passes it to the server's web relay when the chat's level lets its agent reach the web
+ * handed to this page, which passes it to the server's web relay when the session's level lets its agent reach the web
  * (setLevel), and refuses it when not. The relay reaches public addresses only. Credentials the request names ({{name}}) are put in
  * here, on the way out, and taken out of what comes back (runtime/credentials.js).
  *
@@ -14,63 +14,63 @@
 import { credentials, scrub, scrubText, withCredentials } from "./credentials.js";
 import { onRules, rulesOf, siteAllowed, siteOf } from "./rules.js";
 
-/** A chat's level (rules.js). @param {string | null | undefined} chat */
-export function levelOf(chat) {
-  return rulesOf(chat).level;
+/** A session's level (rules.js). @param {string | null | undefined} session */
+export function levelOf(session) {
+  return rulesOf(session).level;
 }
 
-/** Whether a chat's agent may reach the web at all. @param {string | null | undefined} chat */
-export function webFor(chat) {
-  return levelOf(chat) >= 2;
+/** Whether a session's agent may reach the web at all. @param {string | null | undefined} session */
+export function webFor(session) {
+  return levelOf(session) >= 2;
 }
 
 /**
- * The sites a chat's agent may reach at Limited web: the chat's own (rules.js), and those the person made a credential
+ * The sites a session's agent may reach at Limited: the session's own (rules.js), and those the person made a credential
  * for (they named them there).
- * @param {string} chat
+ * @param {string} session
  */
-export function sitesFor(chat) {
-  return [...new Set([...rulesOf(chat).sites, ...credentialSites()])];
+export function sitesFor(session) {
+  return [...new Set([...rulesOf(session).sites, ...credentialSites()])];
 }
 
-/** The sites the person's credentials are for: allowed at Limited web in every chat. */
+/** The sites the person's credentials are for: allowed at Limited in every session. */
 export function credentialSites() {
   return [...new Set(credentials().flatMap((c) => c.hosts.map((host) => siteOf(host.replace(/^\*\./, "").replace(/:\d+$/, "")))))];
 }
 
-/** Who is told of each site a chat was refused at Limited web (the page asks the person to allow it). */
+/** Who is told of each site a session was refused at Limited (the page asks the person to allow it). */
 const refusedListeners = new Set();
 
-/** Be told of each site a chat's agent was refused at Limited web. @param {(chat: string, host: string) => void} listener */
+/** Be told of each site a session's agent was refused at Limited. @param {(session: string, host: string) => void} listener */
 export function onRefused(listener) {
   refusedListeners.add(listener);
 }
 
 /**
- * Why a request may not go (null: it may): the chat's level, and at Limited web its sites. Every way out to the web
- * asks this (relayed below, and read_url and open_page in tools.js). @param {string} chat @param {URL} address
+ * Why a request may not go (null: it may): the session's level, and at Limited its sites. Every way out to the web
+ * asks this (relayed below, and read_url and open_page in tools.js). @param {string} session @param {URL} address
  */
-export function refusal(chat, address) {
-  const level = levelOf(chat);
+export function refusal(session, address) {
+  const level = levelOf(session);
   if (level < 2) return OFF;
-  if (level === 2 && !siteAllowed(address.hostname, sitesFor(chat))) {
-    for (const listener of refusedListeners) listener(chat, address.hostname.toLowerCase());
-    const sites = sitesFor(chat);
-    return `${address.hostname} is not an allowed site (Limited web; allowed: ${sites.length ? sites.join(", ") : "none"}). `
+  if (level === 2 && !siteAllowed(address.hostname, sitesFor(session))) {
+    for (const listener of refusedListeners) listener(session, address.hostname.toLowerCase());
+    const sites = sitesFor(session);
+    return `${address.hostname} is not an allowed site (Limited; allowed: ${sites.length ? sites.join(", ") : "none"}). `
       + "The user is asked to allow it above the message box; if you need it, say so and stop.";
   }
   return null;
 }
 
-const OFF = "Offline: no web in this chat. The user can change the level beside the model menu.";
-/** The requests at the relay now, by chat: closing a chat's web stops its own. @type {Set<{chat: string, stop: AbortController}>} */
+const OFF = "Isolated: no web in this session. The user can change the level beside the model menu.";
+/** The requests at the relay now, by session: closing a session's web stops its own. @type {Set<{session: string, stop: AbortController}>} */
 const underway = new Set();
 
-// A chat's web closed: what it has waiting in line or at the relay stops, at once.
-onRules((chat, now) => {
+// A session's web closed: what it has waiting in line or at the relay stops, at once.
+onRules((session, now) => {
   if (now.level >= 2) return;
-  for (const one of underway) if (one.chat === chat) one.stop.abort(new Error(OFF));
-  for (const waiting of turns.filter((one) => one.chat === chat)) {
+  for (const one of underway) if (one.session === session) one.stop.abort(new Error(OFF));
+  for (const waiting of turns.filter((one) => one.session === session)) {
     turns.splice(turns.indexOf(waiting), 1);
     waiting.go(false);
   }
@@ -80,11 +80,11 @@ onRules((chat, now) => {
 // most AT_ONCE, the rest wait their turn here, and one the relay turns away as busy is sent again a moment later.
 const AT_ONCE = 6;
 let open = 0;
-/** @type {{chat: string, go: (allowed: boolean) => void}[]} */
+/** @type {{session: string, go: (allowed: boolean) => void}[]} */
 const turns = [];
-/** A place among the requests at the relay (false: the chat's web was closed while it waited). @param {string} chat */
-const turn = (chat) => (open < AT_ONCE ? (open++, Promise.resolve(true))
-  : new Promise((resolve) => turns.push({ chat, go: (allowed) => { if (allowed) open++; resolve(allowed); } })));
+/** A place among the requests at the relay (false: the session's web was closed while it waited). @param {string} session */
+const turn = (session) => (open < AT_ONCE ? (open++, Promise.resolve(true))
+  : new Promise((resolve) => turns.push({ session, go: (allowed) => { if (allowed) open++; resolve(allowed); } })));
 const done = () => {
   open--;
   turns.shift()?.go(true);
@@ -116,14 +116,14 @@ function base64(bytes) {
 }
 
 /**
- * One request through the relay, as a browser would make it (redirects followed). Throws when the chat has no web, the
+ * One request through the relay, as a browser would make it (redirects followed). Throws when the session has no web, the
  * address is not public, or the relay cannot reach the site.
- * @param {NetRequest} asked @param {AbortSignal | undefined} signal @param {string} chat whose agent asks (its level decides)
+ * @param {NetRequest} asked @param {AbortSignal | undefined} signal @param {string} session whose agent asks (its level decides)
  * @returns {Promise<NetAnswer>}
  */
-export async function relayed(asked, signal, chat) {
-  // The chat's level is looked at again after every wait (a credential asked for, the line, a retry): a request that
-  // waited while the person closed the chat's web does not go.
+export async function relayed(asked, signal, session) {
+  // The session's level is looked at again after every wait (a credential asked for, the line, a retry): a request that
+  // waited while the person closed the session's web does not go.
   const offNow = (/** @type {string} */ url = asked.url) => {
     let address;
     try {
@@ -131,7 +131,7 @@ export async function relayed(asked, signal, chat) {
     } catch {
       return;
     }
-    const why = refusal(chat, address);
+    const why = refusal(session, address);
     if (why) throw new Error(why);
   };
   offNow();
@@ -147,13 +147,13 @@ export async function relayed(asked, signal, chat) {
   let address = new URL(request.url);
   let { method = "GET", headers, body } = request;
   headers = browserHeaders(headers);
-  // At Limited web the page follows redirects itself, each step to one of the chat's sites (the relay would not ask)
-  const limited = levelOf(chat) === 2;
+  // At Limited the page follows redirects itself, each step to one of the session's sites (the relay would not ask)
+  const limited = levelOf(session) === 2;
   const sending = () => JSON.stringify({ url: address.href, method, headers, follow: !limited, secret: used.length > 0,
     ...(body?.byteLength ? { body: base64(body) } : {}) });
-  if (!(await turn(chat))) throw new Error(OFF);
+  if (!(await turn(session))) throw new Error(OFF);
   const stop = new AbortController();
-  const entry = { chat, stop };
+  const entry = { session, stop };
   underway.add(entry);
   const both = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
   /** @type {Response} */

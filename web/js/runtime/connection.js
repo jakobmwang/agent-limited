@@ -272,7 +272,7 @@ export function refreshShared(list) {
 /** The context window of a model whose API's list does not give it, unless the person types another. */
 export const DEFAULT_CONTEXT = 128_000;
 
-/** How full the context window may be before the chat is compacted by itself (the window is not sent to the model). */
+/** How full the context window may be before the session is compacted by itself (the window is not sent to the model). */
 export const COMPACT_AT = 0.75;
 
 /** An id (crypto.randomUUID needs https). */

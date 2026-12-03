@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Pages: an HTML (or SVG) file cleaned into a standalone document that runs nothing and loads nothing,
- * shown beside the chat in a chat whose level has no apps (1 and 2: see runtime/tools.js).
+ * shown beside the conversation in a session whose level has no apps (1 and 2: see runtime/tools.js).
  *
  * The HTML is parsed in a detached <template> (inert: nothing runs, nothing loads), then the page is rebuilt
  * from fresh nodes, element by element, from allowlists keyed by namespace; nothing parsed is ever moved into

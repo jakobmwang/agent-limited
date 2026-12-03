@@ -1,16 +1,16 @@
-/* The page's own layout, on top of the base styles (app.css): the chats on the left, the chat in the middle,
-   the chat's files and its app on the right. */
+/* The page's own layout, on top of the base styles (app.css): the sessions on the left, the session in the middle,
+   the session's files and its app on the right. */
 @layer components {
   .ui-model { display: inline-flex; align-items: center; gap: 4px; max-width: 14rem; border: 0; background: none; color: var(--muted);
     font: inherit; font-size: 0.8125rem; padding: 4px 8px; border-radius: var(--radius-s); cursor: pointer; white-space: nowrap; }
   .ui-model > span:first-child { overflow: hidden; text-overflow: ellipsis; }
   .ui-model:hover { background: var(--hover); color: var(--text); }
   .ui-caret { font-size: 0.6875rem; }
-  /* The files and the app beside the chat: shown when the person (or the agent's work) opens them, as wide as the
+  /* The files and the app beside the conversation: shown when the person (or the agent's work) opens them, as wide as the
      person drags the grip. Closed, the panel waits out of sight at full size, so an app tested in the background
-     still has a real layout. Below 960px it covers the chat (as .viewer does), with a close button. */
+     still has a real layout. Below 960px it covers the session (as .viewer does), with a close button. */
   .ui-side { flex: 0 0 var(--side-width, min(50%, 56rem)); position: relative; }
-  /* Closed, the panel stays in the window, invisible behind the chat: a browser stops drawing frames (and running a
+  /* Closed, the panel stays in the window, invisible behind the session: a browser stops drawing frames (and running a
      game's animation) for a frame out of view, and the agent may be testing an app in it. */
   .shell:not(.side-open) .ui-side { position: fixed; top: 0; right: 0; width: var(--side-width, 50vw); height: 100dvh;
     opacity: 0; pointer-events: none; z-index: -1; }
@@ -55,17 +55,17 @@
   .ui-errors { color: var(--danger, #b3261e); border-color: currentColor; }
   .ui-app-bar .button { display: inline-flex; align-items: center; gap: 4px; }
   .shell.is-dropping .scroll-area { outline: 2px dashed var(--accent); outline-offset: -8px; border-radius: var(--radius-xl); }
-  /* Expand: the app takes the whole window (the chat and the chat list step aside until "Back to chat"). */
+  /* Expand: the app takes the whole window (the session and the session list step aside until "Back to session"). */
   .shell.ui-expanded { grid-template-columns: minmax(0, 1fr); }
-  .ui-expanded .rail, .ui-expanded .chat-view, .ui-expanded .ui-files-pane { display: none; }
+  .ui-expanded .rail, .ui-expanded .session-view, .ui-expanded .ui-files-pane { display: none; }
   .ui-expanded .ui-side { flex: 1; border-left: 0; }
-  /* A chat whose agent is at work: a dot that breathes before its title. */
+  /* A session whose agent is at work: a dot that breathes before its title. */
   .rail-item.is-working .rail-link::before {
     content: ""; display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; border-radius: 50%;
     background: var(--accent); vertical-align: middle; animation: ui-breathe 1.2s ease-in-out infinite;
   }
   @keyframes ui-breathe { 50% { opacity: 0.25; } }
-  /* Each chat has its own app panel; the others keep running out of sight, at full size. */
+  /* Each session has its own app panel; the others keep running out of sight, at full size. */
   .ui-app { position: relative; }
   .ui-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .ui-host.is-away { position: absolute; inset: 0; opacity: 0; pointer-events: none; z-index: -1; }
@@ -80,17 +80,18 @@
   .ui-frame.is-testing { pointer-events: none; } /* the agent is testing: a click of the person's would skew it */
   /* A new run of the app is drawn under the one shown, and takes its place once it has drawn itself. */
   .ui-host { position: relative; }
-  /* a site's page read by fetch_url at Full web: laid out at a laptop's size, unseen and out of reach */
+  /* a site's page read by fetch_url at Unlimited: laid out at a laptop's size, unseen and out of reach */
   .ui-render { position: fixed; left: 0; top: 0; width: 1280px; height: 900px; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
   .ui-frame.is-arriving { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
   /* Counting numbers keep their width, so a card's text does not wobble as it counts. */
   .tool summary { font-variant-numeric: tabular-nums; }
   /* The file list's rows, and its "no files yet" line, are one height: the app below never moves when a file comes. */
   .ui-file, .ui-files > .ui-note { min-height: 2rem; display: flex; align-items: center; }
+  .ui-files > .ui-files-empty { justify-content: center; margin-top: var(--space-5); }
   .ui-count { display: inline-block; min-width: 3ch; }
   .files-count { display: inline-block; min-width: 1.5ch; }
   /* Messages written while the agent works wait above the box, each with Send now. */
-  /* a site the agent asks to reach (refused at Limited web): above the message box until allowed or ignored */
+  /* a site the agent asks to reach (refused at Limited): above the message box until allowed or ignored */
   .ui-asks { list-style: none; margin: 0 auto var(--space-2); padding: 0; display: grid; gap: var(--space-1); }
   .ui-asks[hidden] { display: none; }
   .ui-ask { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
@@ -108,7 +109,7 @@
   .ui-queued .button { flex: none; }
   /* under the last message waiting: how to send now, small, and a button too */
   .ui-side:focus, .ui-files-pane:focus { outline: none; }
-  /* The chat's files: a narrow list beside the chat, apart from the preview. */
+  /* The session's files: a narrow list beside the conversation, apart from the preview. */
   .ui-files-pane { flex: 0 0 15rem; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line);
     background: var(--surface); }
   .shell:not(.files-open) .ui-files-pane { display: none; }
@@ -131,7 +132,7 @@
   @media (max-width: 959px) {
     .ui-grip { display: none; }
     .ui-side { width: auto; }
-    .shell:not(.side-open) .ui-side { width: 100vw; } /* open, it covers the chat: its apps are tested that wide */
+    .shell:not(.side-open) .ui-side { width: 100vw; } /* open, it covers the session: its apps are tested that wide */
   }
 }
 
@@ -184,7 +185,7 @@
     padding: var(--space-2) var(--space-3); font-size: 0.875rem; color: var(--muted); }
   .ui-lightbox img { display: block; max-width: 96vw; max-height: calc(94vh - 3rem); object-fit: contain; background: #fff; }
 
-  /* Where the chat was compacted. */
+  /* Where the session was compacted. */
   .ui-compaction { margin: var(--space-4) 0; font-size: 0.875rem; color: var(--muted); }
   /* What the agent was told from the person's side (the system prompt, an [Environment] message): on the right like
      the person's messages, a few words and ›; opened, the whole text the agent got. */
@@ -207,7 +208,7 @@
   .ui-compaction > details[open] { padding-bottom: var(--space-2); border-bottom: 1px dashed var(--line-strong); }
   .ui-compaction .prose { color: var(--text); }
 
-  /* Settings: one button at the bottom of the chat list, its menu opening upward. */
+  /* Settings: one button at the bottom of the session list, its menu opening upward. */
   .rail-bottom { padding: var(--space-2); }
   .rail-settings { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: 0.5rem var(--space-3);
     border: 0; border-radius: var(--radius-s); background: transparent; color: var(--text); font: inherit; font-weight: 600; text-align: left; }
@@ -246,9 +247,9 @@
   .ui-pdf-page { display: block; width: 100%; max-width: 60rem; height: auto; background: #fff; box-shadow: var(--shadow-s); }
 }
 @layer components {
-  /* The chat keeps room beside a wide panel: a width saved on a larger window never squeezes it to nothing. */
+  /* The session keeps room beside a wide panel: a width saved on a larger window never squeezes it to nothing. */
   @media (min-width: 960px) {
-    .workspace > .chat-view { min-width: 22rem; }
+    .workspace > .session-view { min-width: 22rem; }
     .ui-side { flex-shrink: 1; min-width: 20rem; }
   }
   /* A narrow header keeps what matters: the title, the context ring and Files. */
@@ -268,7 +269,7 @@
   .composer-stop[hidden] { display: none; }
 }
 @layer components {
-  /* Below 960px the open panel covers the chat (it has its own close button). */
+  /* Below 960px the open panel covers the session (it has its own close button). */
   @media (max-width: 959px) {
     .shell.side-open .ui-side { position: fixed; inset: 0; z-index: 45; width: auto; border-left: 0; }
   }
@@ -350,7 +351,7 @@
   .ui-model-name { font-weight: 600; font-size: 0.9375rem; }
   .ui-model-pick .ui-note { overflow-wrap: anywhere; }
   .ui-model-row.is-current .ui-model-name::after { content: "\00a0✓"; color: var(--accent); font-weight: 600; }
-  /* The level menu beside the model's: what the chat's agent may do */
+  /* The level menu beside the model's: what the session's agent may do */
   .ui-level.is-apps { color: var(--danger); }
   .ui-level-says.is-warning { color: var(--danger); }
   .ui-level-panel .ui-model-pick .ui-note { white-space: normal; }
@@ -403,13 +404,13 @@
   .ui-context-actions .link-button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
   /* A header too narrow for everything keeps the title and Files: the model's name shrinks, then goes (it is in the
      context panel too). */
-  .chat-view { container-type: inline-size; }
-  .chat-title { min-width: 5rem; }
+  .session-view { container-type: inline-size; }
+  .session-title { min-width: 5rem; }
   .ui-model { flex: 0 1 auto; min-width: 0; }
   @container (max-width: 540px) { .composer .ui-model { max-width: 8rem; } }
   .composer .ui-level, .composer .ui-level.ui-model { max-width: none; flex: none; } /* the level is read whole; the model's name may shrink */
   .composer .ui-effort.ui-model { max-width: none; flex: none; }
-  /* a narrow chat keeps the model's name readable: the effort is then chosen in the model menu */
+  /* a narrow session keeps the model's name readable: the effort is then chosen in the model menu */
   @container (max-width: 540px) { .composer .ui-effort { display: none; } }
   .ui-effort-lead { margin: 0 0 var(--space-2); white-space: normal; }
   .ui-effort-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2);

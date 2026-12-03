@@ -1,14 +1,14 @@
 // @ts-check
 /**
- * The page, as people know it from ChatGPT and Claude: the chats on the left (titled by the model),
- * the chat shown in the middle (the transcript, the composer, the agent loop and the model adapter), and on the right the
- * chat's files and the app it runs. Everything is kept in this browser (runtime/store.js) and nowhere else.
+ * The page, as people know it from ChatGPT and Claude: the sessions on the left (titled by the model),
+ * the session shown in the middle (the transcript, the composer, the agent loop and the model adapter), and on the right the
+ * session's files and the app it runs. Everything is kept in this browser (runtime/store.js) and nowhere else.
  *
- * Each chat has its own reply at work, its own files and its own app panel: the person can open another chat while
- * the agent works on, and come back to it. The chat list marks the chats at work.
+ * Each session has its own reply at work, its own files and its own app panel: the person can open another session while
+ * the agent works on, and come back to it. The session list marks the sessions at work.
  */
 
-import { addMessage, applyEvent, endStep, failStep, messagesOf, pendingCalls, showToolPhase, startStep, stopTools } from "../core/chat.js";
+import { addMessage, applyEvent, endStep, failStep, messagesOf, pendingCalls, showToolPhase, startStep, stopTools } from "../core/session.js";
 import { CHARS_PER_TOKEN, estimate, tokensText } from "../core/context.js";
 import { runTools, runTurn } from "../core/loop.js";
 import { buildRequest } from "../core/openai.js";
@@ -47,22 +47,22 @@ const MODEL_ID = "model";
 const TEST_MS = 45_000; // a test script's time in the app, before the app is stopped (a bot playing a level needs it)
 const LOAD_MS = 3_000; // an app that never says it loaded is tested anyway this long after its page is written
 const PREPARE_MS = 60_000; // what an app's page names by address (scripts, modules, styles) may take this long to load
-const RENDER_MS = 8_000; // a site's page (read_url at Full web) is read at the latest this long after it is written
+const RENDER_MS = 8_000; // a site's page (read_url at Unlimited) is read at the latest this long after it is written
 const QUIET_MS = 800; // … or once it has asked the web for nothing this long
 const RENDER_START_MS = 30_000; // … and given up if it is not written (what it names loaded) within this long
-const TITLE_PROMPT = "Write a short, specific title (two to six words) for a chat with an AI agent, from what is below. "
+const TITLE_PROMPT = "Write a short, specific title (two to six words) for a session with an AI agent, from what is below. "
   + "Name the actual thing it is about (as \"Snake game with high score\" names a game), never something "
-  + "general (\"Help request\", \"New chat\", \"Question\"). Use the language of the user's message. Reply with the title "
+  + "general (\"Help request\", \"New session\", \"Question\"). Use the language of the user's message. Reply with the title "
   + "only, without quotes or a full stop.";
 /** How a turn that was at work when the page closed is shown after: Continue goes on. */
 const INTERRUPTED = Object.freeze({ kind: "interrupted", code: "interrupted", retryable: true,
-  message: "The page was closed or reloaded while the agent was working. It can go on from where it was." });
+  message: "Interrupted by a reload." });
 const PDF_PAGES_SEEN = 3; // the pages of an attached PDF the model sees as images with the message
 const MAX_IMAGES = 8; // images one message shows the model
 const NARROW = "(max-width: 760px)";
 const COVERS = "(max-width: 959px)";
-const MAX_ATTACH = 50 * 1024 * 1024; // one attached file // below this, the files and the app cover the chat when they are open
-const HINT = "What the agent builds runs here, in a sandbox.";
+const MAX_ATTACH = 50 * 1024 * 1024; // one attached file // below this, the files and the app cover the session when they are open
+const HINT = "No app open";
 
 /** The person closed the panel last (it stays closed until they open it, or something new is shown to them). */
 function sideClosed() {
@@ -74,7 +74,7 @@ function sideClosed() {
 }
 
 /** @param {boolean} open */
-/** Whether the person closed the file list (it stays closed in every chat until opened). */
+/** Whether the person closed the file list (it stays closed in every session until opened). */
 function filesClosed() {
   try {
     return localStorage.getItem("files") === "closed";
@@ -99,7 +99,7 @@ function rememberSide(open) {
   } catch { /* not remembered */ }
 }
 
-/** Keep what is being written in a chat, so a reload finds it. @param {string | null} id @param {string} draft */
+/** Keep what is being written in a session, so a reload finds it. @param {string | null} id @param {string} draft */
 function keepDraft(id, draft) {
   try {
     if (!id) return;
@@ -147,7 +147,7 @@ function sized(node, name, value) {
   return node;
 }
 
-/** The address an app runs at: /frames/app/<its path in the chat> (its relative addresses are of its folder). @param {string} path */
+/** The address an app runs at: /frames/app/<its path in the session> (its relative addresses are of its folder). @param {string} path */
 function appAddress(path) {
   return `/frames/app/${path.split("/").map(encodeURIComponent).join("/")}`;
 }
@@ -164,11 +164,11 @@ function samePath(a, b) {
   return plain(a) === plain(b);
 }
 
-/** What each level lets a chat's agent do (the person chooses it for each chat; a new chat is at 2). */
+/** What each level lets a session's agent do (the person chooses it for each session; a new session is at 2). */
 const LEVELS = /** @type {const} */ ([
-  { level: 1, name: "Offline", says: "Nothing leaves this browser." },
-  { level: 2, name: "Limited web", says: "Only the sites you allow." },
-  { level: 3, name: "Full web", says: "Any site. Apps run their scripts, which can send data out." },
+  { level: 1, name: "Isolated", says: "No web. No apps." },
+  { level: 2, name: "Limited", says: "Allowed sites only. No apps." },
+  { level: 3, name: "Unlimited", says: "Any site. Apps." },
 ]);
 
 /** What a model is, in a line: its model name, where it is, its context, what it can. @param {import("../runtime/connection.js").Connection} c */
@@ -182,12 +182,12 @@ function modelNote(c) {
     c.keyed && !keyOf(c) ? "key asked for when needed" : ""].filter(Boolean).join(" · ");
 }
 
-/** The first words of a message: a chat's title until the model has written one. @param {string} message */
+/** The first words of a message: a session's title until the model has written one. @param {string} message */
 function firstWords(message) {
-  return message.trim().split(/\s+/).slice(0, 8).join(" ").slice(0, 80) || "New chat";
+  return message.trim().split(/\s+/).slice(0, 8).join(" ").slice(0, 80) || "New session";
 }
 
-/** The page: the chats with the model connected last, or first the form to connect one. @param {HTMLElement} root */
+/** The page: the sessions with the model connected last, or first the form to connect one. @param {HTMLElement} root */
 export async function start(root) {
   onAsk(askSecretDialog); // a key or credential this page does not have: the person is asked for it
   const store = await Store.open();
@@ -230,24 +230,24 @@ const newId = () => `${Date.now().toString(36)}${(ids++).toString(36)}${Math.ran
  *            testing?: boolean, resting?: boolean, tested?: boolean, webLog?: string[] | null, editor?: boolean,
  *            shownAt?: number}} Panel
  *   testing: the agent is testing in it (the person's clicks wait); resting: its app was stopped when the person left
- *   the chat (it runs again on return); shownAt: when the file shown was last changed, as shown
- * @typedef {{id: string | null, state: import("../core/chat.js").ChatState, controller: AbortController | null,
+ *   the session (it runs again on return); shownAt: when the file shown was last changed, as shown
+ * @typedef {{id: string | null, state: import("../core/session.js").SessionState, controller: AbortController | null,
  *            chips: Chip[], draft: string, panel: Panel, tools: Map<string, import("../core/loop.js").ToolRunner> | null,
  *            scroll?: number, side?: boolean, queue: Queued[], sendAll?: boolean, asks?: string[], ratio?: number, sent?: number,
  *            progress?: import("../core/protocol.js").Item[], compacting?: boolean, busy?: boolean,
  *            editing?: {id: string, files: import("../core/protocol.js").AttachedFile[]}, starting?: boolean,
  *            rules?: import("../runtime/rules.js").Rules,
- *            finished?: Promise<void>}} Chat
+ *            finished?: Promise<void>}} Session
  *   ratio: the model's tokens per counted token (core/context.js), from its last step; sent: the count of the
  *   request it was sent; progress: the items of the turn at work
- * @typedef {{chat: Chat, pending: number, requests: number, failed: number, last: number, signal: AbortSignal}} Rendering
+ * @typedef {{session: Session, pending: number, requests: number, failed: number, last: number, signal: AbortSignal}} Rendering
  *   a site's page being read (#render): its requests under way, made, failed, and when the last one ended
  * @typedef {{id: string, text: string, files: import("../core/protocol.js").AttachedFile[]}} Queued
  *   a message written while the agent worked: sent when it is done, or all of them at once with "send now" (sendAll);
- *   asks: the sites the agent was refused at Limited web, which the person may allow (above the message box)
- *   side: the person opened (true) or closed (false) the panel in this chat; the agent's work then leaves it so
- *   One chat as this page holds it: what it shows, the reply at work (controller), what is attached to the message
- *   being written, and its app panel. id is null for a new chat until its first message or file.
+ *   asks: the sites the agent was refused at Limited, which the person may allow (above the message box)
+ *   side: the person opened (true) or closed (false) the panel in this session; the agent's work then leaves it so
+ *   One session as this page holds it: what it shows, the reply at work (controller), what is attached to the message
+ *   being written, and its app panel. id is null for a new session until its first message or file.
  */
 
 class App {
@@ -262,7 +262,7 @@ class App {
      *          effort?: import("../runtime/connection.js").Effort | null}} */
     this.config = configOf(connection);
     this.sandbox = new Sandbox(new URL("../..", import.meta.url).href.replace(/\/$/, ""));
-    /** The chats this page has opened, by id. @type {Map<string, Chat>} */
+    /** The sessions this page has opened, by id. @type {Map<string, Session>} */
     this.open = new Map();
     /** Images whose note could not be written: not asked for again before every step. @type {Set<string>} */
     /** The web for apps (frames/netshim.js), as text: handed to each app frame. @type {Promise<string>} */
@@ -273,31 +273,31 @@ class App {
     this.transcript = new TranscriptView(this.scroller, {
       openFile: (file) => {
         this.#openSide(true);
-        void this.#show(this.chat, file.path);
+        void this.#show(this.session, file.path);
       },
-      editMessage: (id) => this.#editMessage(this.chat, id),
-      retry: () => void this.#retry(this.chat),
-      runs: () => this.#level(this.chat) === 3,
+      editMessage: (id) => this.#editMessage(this.session, id),
+      retry: () => void this.#retry(this.session),
+      runs: () => this.#level(this.session) === 3,
       system: () => ({ prompt: systemPrompt(), tools: offeredTools(this.config).map((tool) => {
         const fn = /** @type {any} */ (tool).function;
         const args = Object.entries(fn.parameters.properties).map(([name, p]) => `  ${name}: ${/** @type {any} */ (p).description}`);
         return `${fn.name}: ${fn.description}\n${args.join("\n")}`;
       }) }) });
-    // While the chat shown is written, the card of a call being written counts its seconds.
+    // While the session shown is written, the card of a call being written counts its seconds.
     setInterval(() => {
-      if (this.chat.controller && this.chat.state.run) this.transcript.update(this.chat.state, "live");
+      if (this.session.controller && this.session.state.run) this.transcript.update(this.session.state, "live");
     }, 1000);
     this.empty = el("div", { class: "empty" }, el("h2", { class: "empty-title" }, text.emptyTitle));
     this.scroller.append(this.transcript.element, this.empty);
     this.notices = el("div", { class: "notices" });
     this.queueView = el("ul", { class: "ui-queue", "aria-label": "Messages waiting to be sent" });
-    this.asksView = el("ul", { class: "ui-asks", "aria-label": "Sites the agent asks to reach" });
-    // A site the agent was refused at Limited web: asked of the person above the message box, until allowed or ignored.
+    this.asksView = el("ul", { class: "ui-asks", "aria-label": "Requested sites" });
+    // A site the agent was refused at Limited: asked of the person above the message box, until allowed or ignored.
     onRefused((id, host) => {
-      const chat = [...this.open.values(), this.chat].find((one) => one.id === id);
-      if (!chat || (chat.asks ??= []).includes(host)) return;
-      chat.asks.push(host);
-      if (chat === this.chat) this.#drawAsks();
+      const session = [...this.open.values(), this.session].find((one) => one.id === id);
+      if (!session || (session.asks ??= []).includes(host)) return;
+      session.asks.push(host);
+      if (session === this.session) this.#drawAsks();
     });
 
     this.composer = new ComposerView({
@@ -305,17 +305,17 @@ class App {
       signal: new AbortController().signal,
       onSend: (message) => this.#send(message),
       onStop: () => this.#stop(),
-      onSendNow: () => this.#sendNow(this.chat),
+      onSendNow: () => this.#sendNow(this.session),
       onDraft: (draft) => {
-        this.chat.draft = draft;
-        keepDraft(this.chat.id, draft);
+        this.session.draft = draft;
+        keepDraft(this.session.id, draft);
       },
       onFiles: (files) => void this.#attach(files),
       onRemoveChip: (key) => {
-        const chip = this.chat.chips.find((one) => one.key === key);
-        this.chat.chips = this.chat.chips.filter((one) => one.key !== key);
-        this.composer.setChips(this.chat.chips);
-        if (chip?.path && this.chat.id) void this.#removeFile(this.chat, chip.path); // (one still being read is dropped when read)
+        const chip = this.session.chips.find((one) => one.key === key);
+        this.session.chips = this.session.chips.filter((one) => one.key !== key);
+        this.composer.setChips(this.session.chips);
+        if (chip?.path && this.session.id) void this.#removeFile(this.session, chip.path); // (one still being read is dropped when read)
       },
     });
 
@@ -325,28 +325,28 @@ class App {
       onOpen: (id) => {
         if (id) location.hash = id;
         else if (location.hash) location.hash = "";
-        else void this.#openChat(null);
+        else void this.#openSession(null);
         if (window.matchMedia(NARROW).matches) this.shell.classList.remove("rail-open");
       },
       onRename: async (id, title) => {
         await this.store.rename(id, title);
         return true;
       },
-      onDelete: (chat) => askDialog(document.body, { title: `Delete "${chat.title}"?`, confirm: "Delete", danger: true,
-        body: "The chat and every file in it are deleted from this browser.",
+      onDelete: (session) => askDialog(document.body, { title: `Delete "${session.title}"?`, confirm: "Delete", danger: true,
+        body: "Its files are deleted too.",
         onConfirm: async () => {
-          const held = this.open.get(chat.id);
-          keepDraft(chat.id, "");
+          const held = this.open.get(session.id);
+          keepDraft(session.id, "");
           held?.controller?.abort();
           held?.panel.host.remove();
-          this.open.delete(chat.id);
-          await this.store.deleteChat(chat.id);
-          if (chat.id === this.chat.id) location.hash = "";
+          this.open.delete(session.id);
+          await this.store.deleteSession(session.id);
+          if (session.id === this.session.id) location.hash = "";
         },
         afterClose: () => this.rail.menuClosed() }),
     });
-    this.title = el("h1", { class: "chat-title" });
-    const railToggle = el("button", { type: "button", class: "rail-toggle", "aria-label": "Show or hide the chats",
+    this.title = el("h1", { class: "session-title" });
+    const railToggle = el("button", { type: "button", class: "rail-toggle", "aria-label": "Show or hide the sessions",
       "aria-expanded": String(!window.matchMedia(NARROW).matches) },
       icon("sidebar"));
     railToggle.addEventListener("click", () => {
@@ -360,7 +360,7 @@ class App {
       }
     });
     this.sideToggle = el("button", { type: "button", class: "files-toggle", "aria-expanded": "false",
-      title: "Show or hide the chat's files" }, icon("file"), el("span", { class: "files-label" }, "Files"),
+      title: "Files" }, icon("file"), el("span", { class: "files-label" }, "Files"),
       el("span", { class: "files-count" }));
     this.sideToggle.addEventListener("click", () => {
       const open = !this.shell.classList.contains("files-open");
@@ -370,7 +370,7 @@ class App {
     // The model connected: its name beside Send, and on click the others, to use one, change one or add one.
     this.modelPanel = el("div", { class: "ui-context-panel ui-model-panel", id: "ui-models", popover: "auto" });
     this.modelButton = el("button", { type: "button", class: "ui-model", popovertarget: "ui-models",
-      title: "The model the agent thinks with: choose, change or add one" });
+      title: "Model" });
     this.modelPanel.addEventListener("toggle", (event) => {
       if (/** @type {ToggleEvent} */ (event).newState === "open") {
         this.#fillModels();
@@ -380,7 +380,7 @@ class App {
     // How much the model thinks before each step: beside the model, for that model (where its form gives a field and levels).
     this.effortPanel = el("div", { class: "ui-context-panel ui-level-panel", id: "ui-effort", popover: "auto" });
     this.effortButton = el("button", { type: "button", class: "ui-model ui-effort", popovertarget: "ui-effort",
-      title: "How much the model thinks before each step" });
+      title: "Effort" });
     this.effortPanel.addEventListener("toggle", (event) => {
       if (/** @type {ToggleEvent} */ (event).newState === "open") {
         this.#fillEffort();
@@ -393,10 +393,10 @@ class App {
       const now = refreshShared(list).find((c) => c.id === this.connection.id);
       if (now) this.#changedModel(now);
     });
-    // What the chat's agent may do (its level): beside the model, for this chat only.
+    // What the session's agent may do (its level): beside the model, for this session only.
     this.levelPanel = el("div", { class: "ui-context-panel ui-level-panel", id: "ui-level", popover: "auto" });
     this.levelButton = el("button", { type: "button", class: "ui-model ui-level", popovertarget: "ui-level",
-      title: "How far this chat's agent may reach: Offline, Limited web or Full web" });
+      title: "Access" });
     this.levelPanel.addEventListener("toggle", (event) => {
       if (/** @type {ToggleEvent} */ (event).newState === "open") {
         this.#fillLevels();
@@ -415,118 +415,118 @@ class App {
         below(this.contextPanel, this.contextButton);
       }
     });
-    // The sites the chat may reach, at Limited web: beside Files, for this chat.
+    // The sites the session may reach, at Limited: beside Files, for this session.
     this.sitesButton = el("button", { type: "button", class: "files-toggle ui-sites-toggle",
-      title: "The sites this chat may reach at Limited web" }, icon("globe"), el("span", { class: "files-label" }, "Sites"),
+      title: "Allowed sites" }, icon("globe"), el("span", { class: "files-label" }, "Sites"),
     el("span", { class: "files-count" }));
-    this.sitesButton.addEventListener("click", () => this.#sitesDialog(this.chat));
-    this.chatView = el("div", { class: "chat-view" },
-      el("header", { class: "chat-header" }, railToggle, this.title, this.contextButton, this.sitesButton, this.sideToggle),
+    this.sitesButton.addEventListener("click", () => this.#sitesDialog(this.session));
+    this.sessionView = el("div", { class: "session-view" },
+      el("header", { class: "session-header" }, railToggle, this.title, this.contextButton, this.sitesButton, this.sideToggle),
       el("div", { class: "scroll-area" }, this.scroller, this.transcript.jump),
       this.dock = el("div", { class: "dock" }, this.asksView, this.queueView, this.notices, this.composer.element));
     setToastHost(this.dock);
 
-    // The side: the chat's files, and its app (or the file shown).
+    // The side: the session's files, and its app (or the file shown).
     this.fileRows = el("ul", { class: "ui-files" });
     this.shownName = el("span", { class: "ui-shown-name" }, "Nothing shown yet");
     this.reload = el("button", { type: "button", class: "button button-small button-quiet", title: "Run the app again" }, "Run");
-    this.reload.addEventListener("click", () => this.chat.panel.shown && void this.#show(this.chat, this.chat.panel.shown));
+    this.reload.addEventListener("click", () => this.session.panel.shown && void this.#show(this.session, this.session.panel.shown));
     // What goes wrong while the person uses the app: counted, and sent to the agent with one click.
-    this.errorButton = el("button", { type: "button", class: "button button-small ui-errors", title: "Send the app's errors to the agent" });
+    this.errorButton = el("button", { type: "button", class: "button button-small ui-errors", title: "Send errors to the agent" });
     this.errorButton.addEventListener("click", () => {
-      const { panel } = this.chat;
-      if (this.chat.controller || !panel.shown || !panel.errors.length) return;
+      const { panel } = this.session;
+      if (this.session.controller || !panel.shown || !panel.errors.length) return;
       this.#expand(false); // the person sees the agent take it up
       if (window.matchMedia(COVERS).matches) this.#openSide(false);
       const errors = [...new Set(panel.errors)].slice(0, 10).join("\n");
-      void this.#continue(this.chat, `Fix these errors in ${panel.shown}:\n\n${errors}`);
+      void this.#continue(this.session, `Fix these errors in ${panel.shown}:\n\n${errors}`);
     });
     this.copyCode = el("button", { type: "button", class: "button button-small button-quiet", title: "Copy the code" }, "Copy");
     this.copyCode.addEventListener("click", () => {
-      const file = this.chat.panel.shown ? this.store.get(this.chat.panel.shown) : null;
+      const file = this.session.panel.shown ? this.store.get(this.session.panel.shown) : null;
       if (!file) return;
       copyText(new TextDecoder().decode(file.bytes)).then(() => toast("Copied."), () => toast("The browser did not copy.", { error: true }));
     });
     this.downloadShown = el("button", { type: "button", class: "button button-small button-quiet", title: "Download this file",
       "aria-label": "Download this file" }, icon("download"));
-    this.downloadShown.addEventListener("click", () => this.chat.panel.shown && this.#download(this.chat.panel.shown));
+    this.downloadShown.addEventListener("click", () => this.session.panel.shown && this.#download(this.session.panel.shown));
     this.expand = el("button", { type: "button", class: "button button-small button-quiet", "aria-pressed": "false" }, "Expand");
     this.expand.addEventListener("click", () => this.#expand(!this.shell.classList.contains("ui-expanded")));
     // Preview or the file's own text (to read, or copy, what the agent wrote).
     this.codeButton = el("button", { type: "button", class: "button button-small button-quiet", "aria-pressed": "false",
       title: "Show the file's code" }, "Code");
     this.codeButton.addEventListener("click", () => {
-      const { panel } = this.chat;
+      const { panel } = this.session;
       if (!panel.shown) return;
       if (panel.testing) {
-        toast("The agent is testing the app. Try again when the test is done.");
+        toast("The agent is testing the app.");
         return;
       }
-      if (panel.code) void this.#show(this.chat, panel.shown);
-      else this.#showCode(this.chat, panel.shown);
+      if (panel.code) void this.#show(this.session, panel.shown);
+      else this.#showCode(this.session, panel.shown);
     });
-    // The person's own change to a text file (the chat's NOTES.md, a CSV, the agent's HTML): its text in a field.
+    // The person's own change to a text file (the session's NOTES.md, a CSV, the agent's HTML): its text in a field.
     this.editButton = el("button", { type: "button", class: "button button-small button-quiet", title: "Change the file's text" }, "Edit");
     this.editButton.addEventListener("click", () => {
-      const { panel } = this.chat;
+      const { panel } = this.session;
       if (!panel.shown) return;
-      if (panel.testing || this.chat.controller) {
-        toast("The agent is working in this chat. Try again when it is done.");
+      if (panel.testing || this.session.controller) {
+        toast("The agent is working.");
         return;
       }
-      this.#editFile(this.chat, panel.shown);
+      this.#editFile(this.session, panel.shown);
     });
     // Where an app went when it left its page: an address elsewhere is named by the page's own policy (frame-src),
     // one of this site's own by the page the server answers it with ("arrived", server/serve.mjs).
     document.addEventListener("securitypolicyviolation", (event) => {
       if (event.effectiveDirective === "frame-src") this.leftFor = { url: event.blockedURI, at: Date.now() };
     });
-    /** Sites' pages being read (read_url at Full web, #render), by their frame's window. @type {Map<Window, Rendering>} */
+    /** Sites' pages being read (read_url at Unlimited, #render), by their frame's window. @type {Map<Window, Rendering>} */
     this.renders = new Map();
     addEventListener("message", (event) => {
       if (event.data?.frameApp !== 1) return;
       if (event.data.type === "net") return void this.#appRequest(event);
       if (event.data.type === "open") return void this.#appOpens(event, String(event.data.url ?? ""));
       if (event.data.type === "arrived") this.leftFor = { url: String(event.data.url ?? ""), at: Date.now() };
-      if (event.data.type === "ready" && typeof event.data.path === "string") { // a page of the chat the app went to
-        const chat = [...this.open.values(), this.chat].find((one) => one.panel.frame?.contentWindow === event.source);
-        if (chat?.panel.shown && !samePath(event.data.path, appAddress(chat.panel.shown))) {
+      if (event.data.type === "ready" && typeof event.data.path === "string") { // a page of the session the app went to
+        const session = [...this.open.values(), this.session].find((one) => one.panel.frame?.contentWindow === event.source);
+        if (session?.panel.shown && !samePath(event.data.path, appAddress(session.panel.shown))) {
           this.leftFor = { url: location.origin + event.data.path, at: Date.now() };
         }
       }
       if (event.data.type === "download") return void this.#appDownloads(event);
       if (event.data.type === "storage") return void this.#appKeeps(event);
       // An app the person uses left its page (location.href = …): it goes where the address leads (a file of the
-      // chat shows in the panel; an address elsewhere opens in a new tab), and the app runs again meanwhile.
+      // session shows in the panel; an address elsewhere opens in a new tab), and the app runs again meanwhile.
       if (event.data.type === "leaving") {
-        const chat = [...this.open.values(), this.chat].find((one) => one.panel.frame?.contentWindow === event.source);
-        if (!chat || chat.panel.testing || !chat.panel.shown) return;
-        const path = chat.panel.shown;
+        const session = [...this.open.values(), this.session].find((one) => one.panel.frame?.contentWindow === event.source);
+        if (!session || session.panel.testing || !session.panel.shown) return;
+        const path = session.panel.shown;
         setTimeout(() => {
           const url = this.leftFor && Date.now() - this.leftFor.at < 2000 ? this.leftFor.url : "";
-          if (url) this.#appGoes(chat, url);
+          if (url) this.#appGoes(session, url);
           else toast(`${path} went to an unknown address.`);
-          // the app runs again, unless what it went to is a file of the chat now shown in its place
-          if (!url || !this.#isOwn(url) || !this.#appFile(chat, new URL(url)).file) void this.#show(chat, path);
+          // the app runs again, unless what it went to is a file of the session now shown in its place
+          if (!url || !this.#isOwn(url) || !this.#appFile(session, new URL(url)).file) void this.#show(session, path);
         }, 600);
         return;
       }
       if (event.data.type !== "error") return;
-      const chat = [...this.open.values(), this.chat].find((one) => one.panel.frame?.contentWindow === event.source);
-      if (!chat || chat.panel.errors.length >= 50) return;
-      chat.panel.errors.push(String(event.data.text ?? "").slice(0, 2000));
-      if (chat === this.chat) this.#drawAppBar();
+      const session = [...this.open.values(), this.session].find((one) => one.panel.frame?.contentWindow === event.source);
+      if (!session || session.panel.errors.length >= 50) return;
+      session.panel.errors.push(String(event.data.text ?? "").slice(0, 2000));
+      if (session === this.session) this.#drawAppBar();
     });
     this.appArea = el("div", { class: "ui-app" });
     const closeSide = el("button", { type: "button", class: "rail-toggle ui-side-close", "aria-label": "Close the preview",
       title: "Close the preview" }, icon("close"));
     closeSide.addEventListener("click", () => {
-      this.chat.side = false;
+      this.session.side = false;
       rememberSide(false);
       this.#openSide(false);
     });
     const grip = el("div", { class: "ui-grip", role: "separator", "aria-orientation": "vertical",
-      title: "Drag to make the panel wider or narrower" });
+      title: "Resize" });
     this.#resizable(grip);
     this.filesFold = el("h2", { class: "ui-files-title" }, "Files", el("span", { class: "ui-count" }));
     const closeFiles = el("button", { type: "button", class: "rail-toggle ui-files-close", "aria-label": "Close the files",
@@ -535,10 +535,10 @@ class App {
       rememberFiles(false);
       this.#openFiles(false);
     });
-    const addFiles = el("button", { type: "button", class: "button button-small button-quiet", title: "Add files to this chat" },
+    const addFiles = el("button", { type: "button", class: "button button-small button-quiet", title: "Add files to this session" },
       icon("plus"), "Add");
     addFiles.addEventListener("click", () => this.composer.picker.click());
-    // The chat's files, a narrow list beside the chat: it opens nothing by itself; a file clicked opens in the preview.
+    // The session's files, a narrow list beside the conversation: it opens nothing by itself; a file clicked opens in the preview.
     // Both panes are focusable, so a click anywhere in them keeps the focus there (typing stays out of the message box).
     this.filesPane = el("aside", { class: "ui-files-pane", "aria-label": "Files", tabindex: "-1", inert: true },
       el("div", { class: "ui-side-head" }, this.filesFold, addFiles, closeFiles), this.fileRows);
@@ -548,7 +548,7 @@ class App {
         this.expand, closeSide),
       this.appArea);
 
-    // Settings, for every chat: one button at the bottom of the chat list, opening a menu upward. First what opens a
+    // Settings, for every session: one button at the bottom of the session list, opening a menu upward. First what opens a
     // dialog (›), then the switch, then the theme on one line; the switch and the theme leave the menu open.
     const themes = /** @type {const} */ ([["system", "System"], ["light", "Light"], ["dark", "Dark"]]);
     /** @param {string} label @param {string} count @param {() => void} action */
@@ -556,7 +556,7 @@ class App {
       const button = el("button", { type: "button", role: "menuitem", "aria-haspopup": "dialog" }, el("span", {}, label),
         el("span", { class: "menu-count" }, count), el("span", { class: "menu-go", "aria-hidden": "true" }, "›"));
       button.addEventListener("click", () => {
-        if (window.matchMedia(NARROW).matches) this.shell.classList.remove("rail-open"); // the dialog over the chat, not the drawer
+        if (window.matchMedia(NARROW).matches) this.shell.classList.remove("rail-open"); // the dialog over the session, not the drawer
         action();
       });
       return button;
@@ -565,11 +565,11 @@ class App {
     const settingsMenu = el("div", { class: "menu", role: "menu" });
     settingsMenu.hidden = true;
     const fillSettings = () => {
-      // reading the person's other chats: one switch for every chat, here (green on, red off)
+      // reading the person's other sessions: one switch for every session, here (green on, red off)
       const others = el("button", { type: "button", role: "menuitemcheckbox", class: "menu-switch", "data-stay": "",
         "aria-checked": String(allowed("others")),
-        title: "Let the agent search and read your other chats in this browser: a chat reads those at its own web level or more open." },
-      el("span", {}, "Read other chats"), el("span", { class: "ui-switch", "aria-hidden": "true" }));
+        title: "Same level or more open." },
+      el("span", {}, "Read other sessions"), el("span", { class: "ui-switch", "aria-hidden": "true" }));
       others.addEventListener("click", () => {
         try {
           allow("others", !allowed("others"));
@@ -598,10 +598,10 @@ class App {
     settingsButton.addEventListener("click", fillSettings, { capture: true }); // filled anew before it opens
     this.menus.wire(settingsButton, settingsMenu);
     onAllowed(() => {
-      if (this.chat) this.#drawContext(); // reading other chats is on or off
+      if (this.session) this.#drawContext(); // reading other sessions is on or off
     });
     onCredentials(() => {
-      if (!this.chat) return;
+      if (!this.session) return;
       this.#drawContext(); // the instructions name them
       this.#drawLevel(); // and the sites they allow
     });
@@ -610,15 +610,15 @@ class App {
     backdrop.addEventListener("click", () => this.shell.classList.remove("rail-open"));
     document.body.append(this.contextPanel, this.modelPanel, this.levelPanel, this.effortPanel);
     this.shell = el("div", { class: "shell" },
-      el("aside", { class: "rail", "aria-label": text.chats }, this.rail.element), backdrop,
-      el("main", { class: "main" }, el("div", { class: "workspace" }, this.chatView, this.filesPane, this.side)));
+      el("aside", { class: "rail", "aria-label": text.sessions }, this.rail.element), backdrop,
+      el("main", { class: "main" }, el("div", { class: "workspace" }, this.sessionView, this.filesPane, this.side)));
     root.className = "app";
     root.replaceChildren(this.shell);
 
-    /** The chat shown. @type {Chat} */
-    this.chat = this.#newChat(null, []);
-    this.chat.panel.host.classList.remove("is-away");
-    this.chat.panel.host.inert = false;
+    /** The session shown. @type {Session} */
+    this.session = this.#newSession(null, []);
+    this.session.panel.host.classList.remove("is-away");
+    this.session.panel.host.inert = false;
     try {
       const width = localStorage.getItem("side-width");
       if (width) this.shell.style.setProperty("--side-width", width);
@@ -628,18 +628,18 @@ class App {
       this.#drawFiles();
       this.#refreshShown();
     };
-    store.onChats = () => this.#drawRail();
+    store.onSessions = () => this.#drawRail();
     this.#listenForDrops();
-    // Typing while nothing that takes text has the focus (after a click in the chat, say) writes in the message
+    // Typing while nothing that takes text has the focus (after a click in the session, say) writes in the message
     // box; not while the panel has it (a game there takes keys), nor in a dialog or a menu.
     document.addEventListener("keydown", (event) => {
       if (event.defaultPrevented || event.isComposing || event.altKey) return;
       const outside = /** @type {Element | null} */ (event.target instanceof Element ? event.target : null);
-      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && this.chat.queue.length && outside !== this.composer.input
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && this.session.queue.length && outside !== this.composer.input
           && !outside?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), .ui-side, .ui-files-pane, dialog, [role=menu]")
           && !document.querySelector("dialog[open], :popover-open")) {
         event.preventDefault(); // send now (the message box does it itself)
-        this.#sendNow(this.chat);
+        this.#sendNow(this.session);
         return;
       }
       const typing = !event.ctrlKey && !event.metaKey && event.key.length === 1;
@@ -657,77 +657,77 @@ class App {
       else if (this.shell.classList.contains("ui-expanded")) this.#expand(false);
       else if (this.shell.classList.contains("rail-open")) this.shell.classList.remove("rail-open");
       else if (this.shell.classList.contains("side-open") && window.matchMedia(COVERS).matches) {
-        this.chat.side = false;
+        this.session.side = false;
         this.#openSide(false);
       } else if (this.shell.classList.contains("files-open") && window.matchMedia(COVERS).matches) this.#openFiles(false);
-      else if (this.chat.controller) this.#stop();
+      else if (this.session.controller) this.#stop();
     });
-    addEventListener("hashchange", () => void this.#openChat(location.hash.slice(1) || null));
-    void this.#openChat(location.hash.slice(1) || null);
+    addEventListener("hashchange", () => void this.#openSession(location.hash.slice(1) || null));
+    void this.#openSession(location.hash.slice(1) || null);
   }
 
-  /** @param {string | null} id @param {import("../core/protocol.js").Item[]} items @returns {Chat} */
-  #newChat(id, items) {
+  /** @param {string | null} id @param {import("../core/protocol.js").Item[]} items @returns {Session} */
+  #newSession(id, items) {
     const host = el("div", { class: "ui-host is-away", inert: true }, el("p", { class: "ui-hint" }, HINT));
     this.appArea.append(host);
     return { id, controller: null, chips: [], draft: "", tools: null, queue: [],
-      state: { chat: /** @type {any} */ ({ id: id ?? "", title: "" }), items, length: 0, messages: messagesOf(items),
+      state: { session: /** @type {any} */ ({ id: id ?? "", title: "" }), items, length: 0, messages: messagesOf(items),
         unsaved: [], run: null, outcome: null },
       panel: { host, frame: null, shown: null, errors: [] } };
   }
 
-  /** The tools of a chat (its own files, its own app panel). @param {Chat} chat */
-  #toolsOf(chat) {
-    chat.tools ??= browserTools({ store: this.store, chat: /** @type {string} */ (chat.id), sandbox: this.sandbox,
+  /** The tools of a session (its own files, its own app panel). @param {Session} session */
+  #toolsOf(session) {
+    session.tools ??= browserTools({ store: this.store, session: /** @type {string} */ (session.id), sandbox: this.sandbox,
       vision: Boolean(this.config.vision),
-      resultChars: () => Math.floor(((this.#window() / 4) * CHARS_PER_TOKEN) / (chat.ratio ?? 1)),
+      resultChars: () => Math.floor(((this.#window() / 4) * CHARS_PER_TOKEN) / (session.ratio ?? 1)),
       panel: {
-        run: (path, html, script, signal, options) => this.#runApp(chat, path, html, script, signal, options),
-        show: (path) => void this.#show(chat, path),
-        page: (path, html) => this.#showPage(chat, path, html),
-        open: () => chat === this.chat && this.shell.classList.contains("side-open"),
-        render: (html, url, signal) => this.#render(chat, html, url, signal),
+        run: (path, html, script, signal, options) => this.#runApp(session, path, html, script, signal, options),
+        show: (path) => void this.#show(session, path),
+        page: (path, html) => this.#showPage(session, path, html),
+        open: () => session === this.session && this.shell.classList.contains("side-open"),
+        render: (html, url, signal) => this.#render(session, html, url, signal),
       } });
-    return chat.tools;
+    return session.tools;
   }
 
-  /** What a chat's agent may do (runtime/rules.js): a new chat's own until it exists. @param {Chat} chat */
-  #rules(chat) {
-    return chat.id ? rulesOf(chat.id) : chat.rules ?? DEFAULT_RULES;
+  /** What a session's agent may do (runtime/rules.js): a new session's own until it exists. @param {Session} session */
+  #rules(session) {
+    return session.id ? rulesOf(session.id) : session.rules ?? DEFAULT_RULES;
   }
 
-  /** @param {Chat} chat */
-  #level(chat) {
-    return this.#rules(chat).level;
+  /** @param {Session} session */
+  #level(session) {
+    return this.#rules(session).level;
   }
 
   /**
-   * Change what a chat's agent may do: kept with the chat, and in force from its next step (closing the web stops
-   * what it has under way at once). @param {Chat} chat @param {Partial<import("../runtime/rules.js").Rules>} change
+   * Change what a session's agent may do: kept with the session, and in force from its next step (closing the web stops
+   * what it has under way at once). @param {Session} session @param {Partial<import("../runtime/rules.js").Rules>} change
    */
-  async #changeRules(chat, change) {
-    const before = this.#rules(chat);
-    if (chat.id) {
-      setRules(chat.id, change);
-      await this.store.setRules(chat.id, change);
-    } else chat.rules = { ...before, ...change };
-    chat.tools = null; // what is offered follows the rules
-    if (chat === this.chat) {
+  async #changeRules(session, change) {
+    const before = this.#rules(session);
+    if (session.id) {
+      setRules(session.id, change);
+      await this.store.setRules(session.id, change);
+    } else session.rules = { ...before, ...change };
+    session.tools = null; // what is offered follows the rules
+    if (session === this.session) {
       this.#drawLevel();
       this.#drawContext();
       if (change.level !== undefined || change.sites) this.#drawAsks(); // an allowed site is asked for no more
       if (this.levelPanel.matches(":popover-open")) this.#fillLevels();
     }
-    const shown = chat.panel.shown;
-    if (change.level !== undefined && change.level !== before.level && shown && /\.(html?|svg)$/i.test(shown) && !chat.panel.testing) {
-      void this.#show(chat, shown); // as a page, or as an app
+    const shown = session.panel.shown;
+    if (change.level !== undefined && change.level !== before.level && shown && /\.(html?|svg)$/i.test(shown) && !session.panel.testing) {
+      void this.#show(session, shown); // as a page, or as an app
     }
   }
 
   #drawLevel() {
-    const level = this.#level(this.chat);
+    const level = this.#level(this.session);
     this.sitesButton.hidden = level !== 2;
-    const reach = this.#sitesOf(this.chat).length;
+    const reach = this.#sitesOf(this.session).length;
     /** @type {HTMLElement} */ (this.sitesButton.querySelector(".files-count")).textContent = reach ? String(reach) : "";
     const one = LEVELS.find((x) => x.level === level) ?? LEVELS[1];
     this.levelButton.replaceChildren(el("span", {}, one.name), el("span", { class: "ui-caret", "aria-hidden": "true" }, "▾"));
@@ -735,44 +735,44 @@ class App {
     this.levelButton.classList.toggle("is-closed", level === 1);
   }
 
-  /** The chat's level: the three to choose from, and nothing else. */
+  /** The session's level: the three to choose from, and nothing else. */
   #fillLevels() {
-    const chat = this.chat;
-    const now = this.#level(chat);
+    const session = this.session;
+    const now = this.#level(session);
     this.levelPanel.replaceChildren(el("div", { class: "ui-model-list" }, ...LEVELS.map((one) => {
       const pick = el("button", { type: "button", class: "ui-model-pick", "aria-current": one.level === now ? "true" : undefined },
         el("span", { class: "ui-model-name" }, one.name), el("span", { class: `ui-note ui-level-says${one.level === 3 ? " is-warning" : ""}` }, one.says));
       pick.addEventListener("click", () => {
         this.levelPanel.hidePopover();
-        void this.#chooseLevel(chat, one.level);
+        void this.#chooseLevel(session, one.level);
       });
       return el("div", { class: `ui-model-row${one.level === now ? " is-current" : ""}` }, pick);
     })));
   }
 
-  /** The sites a chat may reach at Limited web: its own, and those a credential names. @param {Chat} chat */
-  #sitesOf(chat) {
-    return [...new Set([...this.#rules(chat).sites, ...credentialSites()])];
+  /** The sites a session may reach at Limited: its own, and those a credential names. @param {Session} session */
+  #sitesOf(session) {
+    return [...new Set([...this.#rules(session).sites, ...credentialSites()])];
   }
 
-  /** Let a chat reach a site its agent was refused. @param {Chat} chat @param {string} host */
-  async #allowSite(chat, host) {
+  /** Let a session reach a site its agent was refused. @param {Session} session @param {string} host */
+  async #allowSite(session, host) {
     const site = siteOf(host);
-    const rules = this.#rules(chat);
-    if (!rules.sites.includes(site)) await this.#changeRules(chat, { sites: [...rules.sites, site] });
+    const rules = this.#rules(session);
+    if (!rules.sites.includes(site)) await this.#changeRules(session, { sites: [...rules.sites, site] });
     // An agent that stopped (to ask for the site) goes on: it is told the site is allowed ([Environment]), and no
     // message is made up; one still at work is told before its next step.
-    const idle = chat.id && !chat.controller && !chat.busy && !chat.starting && !chat.compacting && chat.state.items.length;
-    if (chat === this.chat) toast(`This chat may now reach ${site}.${idle ? " The agent goes on." : ""}`);
-    if (idle) await this.#turn(chat, []);
+    const idle = session.id && !session.controller && !session.busy && !session.starting && !session.compacting && session.state.items.length;
+    if (session === this.session) toast(`Allowed: ${site}`);
+    if (idle) await this.#turn(session, []);
   }
 
   /**
-   * The sites a chat may reach at Limited web, to see, add and remove: those of the chat (written in its messages, or
-   * added here), and those a credential names (allowed in every chat; changed under Settings › Credentials).
-   * @param {Chat} chat
+   * The sites a session may reach at Limited, to see, add and remove: those of the session (written in its messages, or
+   * added here), and those a credential names (allowed in every session; changed under Settings › Credentials).
+   * @param {Session} session
    */
-  #sitesDialog(chat) {
+  #sitesDialog(session) {
     const body = el("div", { class: "dialog-form ui-sites-dialog" });
     const dialog = /** @type {HTMLDialogElement} */ (el("dialog", { class: "dialog ui-wide-dialog", "aria-labelledby": "ui-sites-title" }, body));
     const back = /** @type {HTMLElement | null} */ (document.activeElement);
@@ -784,10 +784,10 @@ class App {
       if (back?.isConnected) back.focus();
     });
     const draw = () => {
-      const rules = this.#rules(chat);
+      const rules = this.#rules(session);
       const named = credentialSites().filter((site) => !rules.sites.includes(site));
       const input = /** @type {HTMLInputElement} */ (el("input", { type: "text", class: "ui-site-input", placeholder: "example.org",
-        spellcheck: "false", "aria-label": "A site this chat may reach" }));
+        spellcheck: "false", "aria-label": "Site" }));
       const error = el("p", { class: "form-error", role: "alert" });
       error.hidden = true;
       const form = el("form", { class: "ui-site-add" }, input, el("button", { type: "submit", class: "button button-small" }, "Add"));
@@ -795,18 +795,18 @@ class App {
         event.preventDefault();
         const site = siteOf(input.value.replace(/^\s*[a-z]+:\/\//i, "").replace(/[/?#:].*$/, ""));
         if (!/^[a-z0-9.-]+\.[a-z]{2,24}$/.test(site)) {
-          error.textContent = `"${input.value}" is not a site (as example.org).`;
+          error.textContent = `Not a site: ${input.value}`;
           error.hidden = false;
           return;
         }
-        if (!this.#rules(chat).sites.includes(site)) await this.#changeRules(chat, { sites: [...this.#rules(chat).sites, site] });
+        if (!this.#rules(session).sites.includes(site)) await this.#changeRules(session, { sites: [...this.#rules(session).sites, site] });
         draw();
         /** @type {HTMLInputElement | null} */ (body.querySelector(".ui-site-input"))?.focus();
       });
       const own = rules.sites.map((site) => {
         const remove = el("button", { type: "button", class: "rail-toggle", "aria-label": `Remove ${site}`, title: `Remove ${site}` }, icon("close"));
         remove.addEventListener("click", async () => {
-          await this.#changeRules(chat, { sites: this.#rules(chat).sites.filter((one) => one !== site) });
+          await this.#changeRules(session, { sites: this.#rules(session).sites.filter((one) => one !== site) });
           draw();
         });
         return el("li", { class: "ui-site" }, el("span", {}, site), remove);
@@ -819,12 +819,10 @@ class App {
       const done = el("button", { type: "button", class: "button button-primary" }, "Done");
       done.addEventListener("click", () => dialog.close());
       body.replaceChildren(...[el("h2", { id: "ui-sites-title" }, "Allowed sites"),
-        el("p", { class: "ui-connect-lead" }, "At Limited web this chat's agent reaches only these sites (and the "
-          + "addresses under them). A site you write in a message is added when you send it."),
         form, error,
-        el("div", { class: "ui-site-section" }, el("p", { class: "ui-presets-label" }, "This chat"),
+        el("div", { class: "ui-site-section" }, el("p", { class: "ui-presets-label" }, "This session"),
           own.length ? el("ul", { class: "ui-site-list" }, ...own) : el("p", { class: "ui-note" }, "None yet.")),
-        named.length ? el("div", { class: "ui-site-section" }, el("p", { class: "ui-presets-label" }, "From your credentials, in every chat"),
+        named.length ? el("div", { class: "ui-site-section" }, el("p", { class: "ui-presets-label" }, "From credentials"),
           el("ul", { class: "ui-site-list" }, ...named.map((site) => el("li", { class: "ui-site is-credential" }, el("span", {}, site)))),
           manage) : null,
         el("div", { class: "form-actions" }, done)].filter((part) => part !== null));
@@ -835,10 +833,10 @@ class App {
     /** @type {HTMLInputElement | null} */ (body.querySelector(".ui-site-input"))?.focus();
   }
 
-  /** @param {Chat} chat @param {1 | 2 | 3} level */
-  async #chooseLevel(chat, level) {
-    if (this.#level(chat) === level) return;
-    await this.#changeRules(chat, { level });
+  /** @param {Session} session @param {1 | 2 | 3} level */
+  async #chooseLevel(session, level) {
+    if (this.#level(session) === level) return;
+    await this.#changeRules(session, { level });
     toast(`${LEVELS[level - 1].name}: ${LEVELS[level - 1].says}`);
   }
 
@@ -854,66 +852,66 @@ class App {
   }
 
   /**
-   * An HTML file shown as a page, in a chat without apps: cleaned (core/report.js) and shown with no scripts, loading
-   * nothing. @param {Chat} chat @param {string} path @param {string} html
+   * An HTML file shown as a page, in a session without apps: cleaned (core/report.js) and shown with no scripts, loading
+   * nothing. @param {Session} session @param {string} path @param {string} html
    * @returns {Promise<{title: string, tables: number, charts: number, left: string, empty: boolean}>}
    */
-  async #showPage(chat, path, html) {
+  async #showPage(session, path, html) {
     const cleaned = cleanReport(html, await this.#reportStyle());
     const frame = /** @type {HTMLIFrameElement} */ (el("iframe", { class: "viewer-frame ui-frame ui-page", title: path }));
     frame.setAttribute("sandbox", ""); // no scripts, no origin, no forms, no navigation of anything else
     frame.srcdoc = cleaned.document;
-    this.#setShown(chat, path, frame);
+    this.#setShown(session, path, frame);
     if (frame.classList.contains("is-arriving")) {
-      chat.panel.host.append(frame);
+      session.panel.host.append(frame);
       frame.addEventListener("load", () => {
         frame.classList.remove("is-arriving");
         frame.dispatchEvent(new Event("ui-arrived"));
       }, { once: true });
-    } else chat.panel.host.replaceChildren(frame);
-    if (chat === this.chat) this.#drawAppBar();
+    } else session.panel.host.replaceChildren(frame);
+    if (session === this.session) this.#drawAppBar();
     return { title: cleaned.title, tables: cleaned.tables, charts: cleaned.charts, emptyCharts: cleaned.emptyCharts,
       emptyTables: cleaned.emptyTables, left: removedText(cleaned.removed), empty: cleaned.empty };
   }
 
   #drawRail() {
-    const working = new Set([...this.open.values()].filter((chat) => chat.controller).map((chat) => /** @type {string} */ (chat.id)));
-    const listed = this.store.listChats().filter((chat) => chat.started !== false || chat.id === this.chat.id);
-    this.rail.update(/** @type {any} */ (listed), this.chat.id, working);
-    const meta = this.chat.id ? this.store.chats.get(this.chat.id) : null;
+    const working = new Set([...this.open.values()].filter((session) => session.controller).map((session) => /** @type {string} */ (session.id)));
+    const listed = this.store.listSessions().filter((session) => session.started !== false || session.id === this.session.id);
+    this.rail.update(/** @type {any} */ (listed), this.session.id, working);
+    const meta = this.session.id ? this.store.sessions.get(this.session.id) : null;
     this.title.textContent = meta?.title ?? "";
     document.title = meta ? `${meta.title} · ${text.appName}` : text.appName;
   }
 
-  /** Show a chat (or a new one: it starts with the first message or file). The chat left keeps working. @param {string | null} id */
-  async #openChat(id) {
+  /** Show a session (or a new one: it starts with the first message or file). The session left keeps working. @param {string | null} id */
+  async #openSession(id) {
     const asked = (this.asked = (this.asked ?? 0) + 1);
-    if (id && id === this.chat.id) return;
-    /** @type {Chat} */
-    let chat;
+    if (id && id === this.session.id) return;
+    /** @type {Session} */
+    let session;
     if (id && this.open.has(id)) {
-      chat = /** @type {Chat} */ (this.open.get(id));
-    } else if (id && this.store.chats.has(id)) {
+      session = /** @type {Session} */ (this.open.get(id));
+    } else if (id && this.store.sessions.has(id)) {
       const { items, outcome } = await this.store.load(id);
-      if (asked !== this.asked) return; // another chat was asked for meanwhile
-      const meta = this.store.chats.get(id);
+      if (asked !== this.asked) return; // another session was asked for meanwhile
+      const meta = this.store.sessions.get(id);
       setRules(id, { level: meta?.level ?? DEFAULT_RULES.level,
         sites: meta?.sites ?? [...new Set(items.flatMap((item) => (item.type === "user" ? sitesIn(item.text) : [])))] });
-      chat = this.open.get(id) ?? this.#newChat(id, items);
-      if (outcome && !chat.state.outcome) chat.state.outcome = outcome;
-      if (!chat.draft) chat.draft = savedDraft(id); // what was being written when the page closed
-      this.open.set(id, chat);
+      session = this.open.get(id) ?? this.#newSession(id, items);
+      if (outcome && !session.state.outcome) session.state.outcome = outcome;
+      if (!session.draft) session.draft = savedDraft(id); // what was being written when the page closed
+      this.open.set(id, session);
     } else {
       if (id) history.replaceState(null, "", location.pathname);
-      if (!this.chat.id) { // already a new chat
+      if (!this.session.id) { // already a new session
         this.#redraw();
         if (!window.matchMedia(NARROW).matches) this.composer.focus();
         return;
       }
-      chat = this.blank ?? this.#newChat(null, []); // the new chat left unsent keeps its draft
+      session = this.blank ?? this.#newSession(null, []); // the new session left unsent keeps its draft
       this.blank = null;
     }
-    const left = this.chat;
+    const left = this.session;
     this.#expand(false);
     left.scroll = this.scroller.scrollTop;
     if (!left.id) this.blank = left;
@@ -925,41 +923,41 @@ class App {
       left.panel.frame = null;
       left.panel.resting = true;
     }
-    this.chat = chat;
-    chat.panel.host.classList.remove("is-away");
-    chat.panel.host.inert = false;
-    this.store.show(chat.id);
+    this.session = session;
+    session.panel.host.classList.remove("is-away");
+    session.panel.host.inert = false;
+    this.store.show(session.id);
     this.transcript.forget();
     this.composer.reset();
-    this.composer.setText(chat.draft);
-    this.composer.setChips(chat.chips);
+    this.composer.setText(session.draft);
+    this.composer.setChips(session.chips);
     this.#redraw();
-    if (chat.scroll === undefined) this.transcript.stickToBottom();
+    if (session.scroll === undefined) this.transcript.stickToBottom();
     else {
-      this.scroller.scrollTop = chat.scroll;
-      this.transcript.stick = this.scroller.scrollHeight - chat.scroll - this.scroller.clientHeight < 48;
+      this.scroller.scrollTop = session.scroll;
+      this.transcript.stick = this.scroller.scrollHeight - session.scroll - this.scroller.clientHeight < 48;
     }
-    this.transcript.jump.hidden = this.transcript.stick || !chat.state.messages.length;
+    this.transcript.jump.hidden = this.transcript.stick || !session.state.messages.length;
     if (!window.matchMedia(NARROW).matches) this.composer.focus();
-    if (chat.panel.resting && chat.panel.shown) {
-      chat.panel.resting = false;
-      void this.#show(chat, chat.panel.shown);
-    } else if (!chat.panel.shown) { // the newest app the agent made runs at once (not a page it fetched)
+    if (session.panel.resting && session.panel.shown) {
+      session.panel.resting = false;
+      void this.#show(session, session.panel.shown);
+    } else if (!session.panel.shown) { // the newest app the agent made runs at once (not a page it fetched)
       const app = this.store.list().find((file) => /\.html?$/i.test(file.path) && !file.path.startsWith("fetched/"));
-      if (app) void this.#show(chat, app.path);
+      if (app) void this.#show(session, app.path);
     }
-    this.#openSide(chat.side ?? (!sideClosed() && Boolean(chat.panel.shown) && !window.matchMedia(COVERS).matches));
+    this.#openSide(session.side ?? (!sideClosed() && Boolean(session.panel.shown) && !window.matchMedia(COVERS).matches));
     this.#openFiles(!filesClosed() && this.store.list().length > 0 && !window.matchMedia(COVERS).matches);
   }
 
-  /** Show or hide the preview beside the chat (over it on a narrow screen, in place of the file list). @param {boolean} open */
+  /** Show or hide the preview beside the conversation (over it on a narrow screen, in place of the file list). @param {boolean} open */
   #openSide(open) {
     this.side.inert = !open;
     this.shell.classList.toggle("side-open", open);
     if (open && window.matchMedia(COVERS).matches) this.#openFiles(false);
   }
 
-  /** Show or hide the chat's file list beside the chat (over it on a narrow screen). @param {boolean} open */
+  /** Show or hide the session's file list beside the conversation (over it on a narrow screen). @param {boolean} open */
   #openFiles(open) {
     this.filesPane.inert = !open;
     this.shell.classList.toggle("files-open", open);
@@ -974,7 +972,7 @@ class App {
       grip.setPointerCapture(event.pointerId);
       this.shell.classList.add("is-resizing"); // the app's frame must not swallow the pointer meanwhile
       const move = (/** @type {PointerEvent} */ e) => {
-        const room = (this.side.parentElement?.clientWidth ?? window.innerWidth) - 360; // the chat keeps 360 px
+        const room = (this.side.parentElement?.clientWidth ?? window.innerWidth) - 360; // the session keeps 360 px
         const width = Math.max(320, Math.min(window.innerWidth - e.clientX, room));
         this.shell.style.setProperty("--side-width", `${Math.round(width)}px`);
       };
@@ -998,27 +996,27 @@ class App {
     this.#draw();
   }
 
-  /** The chat shown, made now if it is new (its first message or file starts it). @param {string} title */
+  /** The session shown, made now if it is new (its first message or file starts it). @param {string} title */
   async #started(title) {
-    const chat = this.chat;
-    if (chat.id) return chat;
-    const rules = { ...this.#rules(chat) };
-    const meta = await this.store.newChat(title, rules);
+    const session = this.session;
+    if (session.id) return session;
+    const rules = { ...this.#rules(session) };
+    const meta = await this.store.newSession(title, rules);
     setRules(meta.id, rules); // what its agent may do, from now on by its id
-    chat.id = meta.id;
-    chat.state.chat.id = meta.id;
-    this.open.set(meta.id, chat);
-    if (this.chat === chat) history.replaceState(null, "", `#${meta.id}`); // no hashchange: it is shown already
+    session.id = meta.id;
+    session.state.session.id = meta.id;
+    this.open.set(meta.id, session);
+    if (this.session === session) history.replaceState(null, "", `#${meta.id}`); // no hashchange: it is shown already
     this.#drawRail();
-    return chat;
+    return session;
   }
 
   /**
    * A better title than the first words, written by the model in the background.
-   * @param {string} id @param {string} message what the chat is about (the first message, or more)
+   * @param {string} id @param {string} message what the session is about (the first message, or more)
    */
   async #writeTitle(id, message) {
-    const first = this.store.chats.get(id)?.title;
+    const first = this.store.sessions.get(id)?.title;
     try {
       const result = await runModelStep({ callPrefix: "title",
         request: { ...buildRequest({ model: this.config.model || MODEL_ID, system: TITLE_PROMPT, tools: [], maxTokens: 1024,
@@ -1026,14 +1024,14 @@ class App {
       const line = result.text.split("\n").map((one) => one.trim()).find(Boolean) ?? "";
       const title = line.replace(/[*_`#>]+/g, "").replace(/^(title|titel)\s*:\s*/i, "")
         .replace(/^["'“”«»\s]+|["'“”«»\s.]+$/g, "").slice(0, 80);
-      const now = this.store.chats.get(id);
+      const now = this.store.sessions.get(id);
       if (title && now && now.titled !== "user" && (now.title === first || now.titled === "model")) await this.store.rename(id, title, "model");
     } catch { /* the first words stay the title */ }
   }
 
   /** @param {"all" | "live"} [change] */
   #draw(change = "all") {
-    const { state, controller } = this.chat;
+    const { state, controller } = this.session;
     this.transcript.update(state, change);
     this.empty.hidden = state.messages.length > 0;
     this.composer.update({ running: Boolean(controller), stopping: Boolean(controller?.signal.aborted), disabled: false });
@@ -1043,133 +1041,132 @@ class App {
     if (change === "all") this.#drawContext();
     const outcome = state.outcome;
     this.notices.replaceChildren();
-    if (this.chat.busy) {
+    if (this.session.busy) {
       this.notices.append(el("div", { class: "notice-inline ui-compacting", role: "status" },
-        el("span", { class: "dots", "aria-hidden": "true" }), el("span", {}, "Preparing the attached images for the model…")));
+        el("span", { class: "dots", "aria-hidden": "true" }), el("span", {}, "Preparing images…")));
     }
-    if (this.chat.editing) {
+    if (this.session.editing) {
       const cancel = el("button", { type: "button", class: "button button-small button-quiet" }, "Cancel");
       cancel.addEventListener("click", () => {
-        this.chat.editing = undefined;
-        this.chat.draft = "";
-        this.chat.chips = [];
-        keepDraft(this.chat.id, "");
+        this.session.editing = undefined;
+        this.session.draft = "";
+        this.session.chips = [];
+        keepDraft(this.session.id, "");
         this.composer.setText("");
         this.composer.setChips([]);
         this.#draw();
       });
       this.notices.append(el("div", { class: "notice-inline", role: "status" },
-        el("span", {}, controller ? "Editing your message: sending it stops the agent, and replaces the message and "
-          + "everything after it." : "Editing your message: sending it replaces it and everything after it."), cancel));
+        el("span", {}, "Editing. Send replaces this message and everything after it."), cancel));
     }
-    if (this.chat.compacting) {
+    if (this.session.compacting) {
       this.notices.append(el("div", { class: "notice-inline ui-compacting", role: "status" },
         el("span", { class: "dots", "aria-hidden": "true" }),
-        el("span", {}, "Compacting: the model is summarizing the conversation so far, so the chat can go on…")));
+        el("span", {}, "Compacting…")));
     }
     if (outcome && !controller) {
       // the person's message has no answer yet (after it only notes to the agent and compactions)
       const last = state.items.findLast((item) => item.type !== "note");
       const unanswered = ["user", "compaction"].includes(last?.type ?? "") && outcome.kind !== "stopped";
       const again = el("button", { type: "button", class: "button button-small" }, unanswered ? "Try again" : "Continue");
-      again.addEventListener("click", () => void this.#continue(this.chat, outcome.code === "max_tokens"
+      again.addEventListener("click", () => void this.#continue(this.session, outcome.code === "max_tokens"
         ? "Your last answer was cut off at the length limit before it finished. Do it in smaller steps: write a small "
           + "working version first, then add to it with edit_file."
         : "Continue where you stopped.", true));
-      const said = outcome.code === "steps" ? "The agent has taken many steps in a row. It can go on from where it is."
-        : outcome.kind === "stopped" ? "The agent was stopped. It can go on from where it was."
+      const said = outcome.code === "steps" ? "Step limit reached."
+        : outcome.kind === "stopped" ? "Stopped."
           : outcome.message || "Something went wrong.";
       this.notices.append(el("div", { class: "notice-inline", role: outcome.kind === "stopped" ? "status" : "alert" },
         outcome.answer ? answerView(said, outcome.answer) : el("span", {}, said), outcome.retryable ? again : null));
     }
   }
 
-  /** Continue a chat: a message of its own, which leaves what the person is writing alone. @param {Chat} chat @param {string} message */
-  async #continue(chat, message, resume = false) {
-    if (chat.controller || !chat.id) return;
+  /** Continue a session: a message of its own, which leaves what the person is writing alone. @param {Session} session @param {string} message */
+  async #continue(session, message, resume = false) {
+    if (session.controller || !session.id) return;
     // Continue: calls a Stop left unrun run first; then the model goes on with their results.
-    const calls = resume ? pendingCalls(chat.state) : [];
+    const calls = resume ? pendingCalls(session.state) : [];
     if (calls.length) {
-      await this.#turn(chat, [], calls);
+      await this.#turn(session, [], calls);
       return;
     }
-    const last = chat.state.items.findLast((item) => item.type !== "note"); // a note to the agent is not an answer
+    const last = session.state.items.findLast((item) => item.type !== "note"); // a note to the agent is not an answer
     if (resume && (last?.type === "user" || last?.type === "tool_result" || last?.type === "compaction")) {
-      await this.#turn(chat, []); // the model answers again from where it was: no message is made up
+      await this.#turn(session, []); // the model answers again from where it was: no message is made up
       return;
     }
     /** @type {import("../core/protocol.js").UserItem} */
     const item = { id: newId(), type: "user", text: message };
-    addMessage(chat.state, item.id, message, []);
+    addMessage(session.state, item.id, message, []);
     this.transcript.stickToBottom();
-    await this.#turn(chat, [item]);
+    await this.#turn(session, [item]);
   }
 
-  /** What the person wrote: sent at once, or put in the chat's queue while its agent works. @param {string} message */
+  /** What the person wrote: sent at once, or put in the session's queue while its agent works. @param {string} message */
   async #send(message) {
-    const chat = this.chat;
-    if (!message.trim() && !chat.chips.some((chip) => chip.state === "ready")) return;
-    const files = chat.chips.filter((chip) => chip.state === "ready" && chip.path)
+    const session = this.session;
+    if (!message.trim() && !session.chips.some((chip) => chip.state === "ready")) return;
+    const files = session.chips.filter((chip) => chip.state === "ready" && chip.path)
       .map((chip) => ({ wid: "", workspace: "", path: /** @type {string} */ (chip.path), size: chip.size }));
     // A message that does not fit in the context window on its own is not sent: the words stay.
-    const alone = estimate(this.#request("", [{ id: "", type: "user", text: message, files }]), chat.ratio ?? 1).total;
+    const alone = estimate(this.#request("", [{ id: "", type: "user", text: message, files }]), session.ratio ?? 1).total;
     if (alone > this.#window()) {
-      toast(`Too long to send: about ${tokensText(alone)} tokens with the instructions, and the context window is `
-        + `${tokensText(this.#window())}. Attach it as a file instead; the agent reads files in parts.`, { error: true });
+      toast(`Too long: about ${tokensText(alone)} tokens, context window ${tokensText(this.#window())}. Attach it as a file.`,
+        { error: true });
       return;
     }
     const command = /^\/compact\b\s*([\s\S]*)$/i.exec(message.trim());
     if (command) {
-      if (await this.#compactNow(chat, command[1].trim())) this.composer.sent(message); // refused: the words stay
+      if (await this.#compactNow(session, command[1].trim())) this.composer.sent(message); // refused: the words stay
       return;
     }
-    chat.chips = [];
-    chat.draft = "";
-    keepDraft(chat.id, "");
+    session.chips = [];
+    session.draft = "";
+    keepDraft(session.id, "");
     this.composer.sent(message);
     this.composer.setChips([]);
-    if (chat.editing) {
-      const editing = chat.editing;
-      chat.editing = undefined;
-      if (chat.controller) { // the agent at work stops first; what it did is kept until the edit replaces it
-        chat.controller.abort();
+    if (session.editing) {
+      const editing = session.editing;
+      session.editing = undefined;
+      if (session.controller) { // the agent at work stops first; what it did is kept until the edit replaces it
+        session.controller.abort();
         this.#draw();
-        await chat.finished;
+        await session.finished;
       }
-      const at = chat.state.items.findIndex((item) => item.id === editing.id);
+      const at = session.state.items.findIndex((item) => item.id === editing.id);
       const kept = editing.files;
       if (at >= 0) {
-        chat.state.items = chat.state.items.slice(0, at);
-        chat.state.messages = messagesOf(chat.state.items);
-        chat.state.outcome = null;
-        await this.store.saveItems(/** @type {string} */ (chat.id), chat.state.items, null);
-        void this.#post(chat, message, [...kept.filter((file) => !files.some((one) => one.path === file.path)), ...files]);
+        session.state.items = session.state.items.slice(0, at);
+        session.state.messages = messagesOf(session.state.items);
+        session.state.outcome = null;
+        await this.store.saveItems(/** @type {string} */ (session.id), session.state.items, null);
+        void this.#post(session, message, [...kept.filter((file) => !files.some((one) => one.path === file.path)), ...files]);
         return;
       }
     }
-    if (chat.controller || chat.busy || chat.starting || chat.compacting) {
-      chat.queue.push({ id: newId(), text: message, files });
+    if (session.controller || session.busy || session.starting || session.compacting) {
+      session.queue.push({ id: newId(), text: message, files });
       this.#drawQueue();
       return;
     }
-    void this.#post(chat, message, files); // the composer is free at once
+    void this.#post(session, message, files); // the composer is free at once
   }
 
   /**
-   * The sites the agent of the chat shown asks to reach (it was refused them at Limited web), each with Allow (the
-   * chat may reach it, and a stopped agent goes on) and Ignore. One allowed meanwhile, or another level, ends it.
+   * The sites the agent of the session shown asks to reach (it was refused them at Limited), each with Allow (the
+   * session may reach it, and a stopped agent goes on) and Ignore. One allowed meanwhile, or another level, ends it.
    */
   #drawAsks() {
-    const chat = this.chat;
-    const sites = this.#sitesOf(chat);
-    chat.asks = this.#level(chat) === 2 ? (chat.asks ?? []).filter((host) => !siteAllowed(host, sites)) : [];
-    this.asksView.hidden = !chat.asks.length;
-    this.asksView.replaceChildren(...chat.asks.map((host) => {
+    const session = this.session;
+    const sites = this.#sitesOf(session);
+    session.asks = this.#level(session) === 2 ? (session.asks ?? []).filter((host) => !siteAllowed(host, sites)) : [];
+    this.asksView.hidden = !session.asks.length;
+    this.asksView.replaceChildren(...session.asks.map((host) => {
       const allow = el("button", { type: "button", class: "button button-small" }, "Allow");
-      allow.addEventListener("click", () => void this.#allowSite(chat, host));
+      allow.addEventListener("click", () => void this.#allowSite(session, host));
       const ignore = el("button", { type: "button", class: "button button-small button-quiet" }, "Ignore");
       ignore.addEventListener("click", () => {
-        chat.asks = (chat.asks ?? []).filter((one) => one !== host);
+        session.asks = (session.asks ?? []).filter((one) => one !== host);
         this.#drawAsks();
       });
       return el("li", { class: "ui-ask" }, el("span", { class: "ui-ask-text" }, "The agent asks to reach ", el("strong", {}, host)),
@@ -1177,66 +1174,66 @@ class App {
     }));
   }
 
-  /** Send the queue now: the agent stops, and every message waiting goes at once, as one. @param {Chat} chat */
-  #sendNow(chat) {
-    if (!chat.queue.length) return;
-    if (chat.controller) {
-      chat.sendAll = true; // sent as soon as the stopped turn has ended
-      chat.controller.abort();
+  /** Send the queue now: the agent stops, and every message waiting goes at once, as one. @param {Session} session */
+  #sendNow(session) {
+    if (!session.queue.length) return;
+    if (session.controller) {
+      session.sendAll = true; // sent as soon as the stopped turn has ended
+      session.controller.abort();
       this.#draw();
-    } else if (!chat.busy && !chat.starting && !chat.compacting) {
-      const all = this.#takeQueue(chat);
-      void this.#post(chat, all.text, all.files);
+    } else if (!session.busy && !session.starting && !session.compacting) {
+      const all = this.#takeQueue(session);
+      void this.#post(session, all.text, all.files);
     }
   }
 
-  /** Every message of a chat's queue, as one (in the order written), and the queue emptied. @param {Chat} chat */
-  #takeQueue(chat) {
-    const queued = chat.queue;
-    chat.queue = [];
-    if (this.chat === chat) this.#drawQueue();
+  /** Every message of a session's queue, as one (in the order written), and the queue emptied. @param {Session} session */
+  #takeQueue(session) {
+    const queued = session.queue;
+    session.queue = [];
+    if (this.session === session) this.#drawQueue();
     const files = queued.flatMap((one) => one.files).filter((file, i, all) => all.findIndex((other) => other.path === file.path) === i);
     return { text: queued.map((one) => one.text).filter((text) => text.trim()).join("\n\n"), files };
   }
 
-  /** The queue of the chat shown: each message with remove, and under the last one how to send it now. */
+  /** The queue of the session shown: each message with remove, and under the last one how to send it now. */
   #drawQueue() {
-    const chat = this.chat;
-    this.queueView.hidden = !chat.queue.length;
+    const session = this.session;
+    this.queueView.hidden = !session.queue.length;
     const now = el("button", { type: "button", class: "ui-queue-now" }, `${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl"}+Enter to send now`);
-    now.addEventListener("click", () => this.#sendNow(chat));
-    this.queueView.replaceChildren(...chat.queue.map((queued) => {
+    now.addEventListener("click", () => this.#sendNow(session));
+    this.queueView.replaceChildren(...session.queue.map((queued) => {
       const remove = el("button", { type: "button", class: "rail-toggle", "aria-label": "Remove from the queue",
         title: "Remove from the queue" }, icon("close"));
       remove.addEventListener("click", () => {
-        chat.queue = chat.queue.filter((one) => one !== queued);
+        session.queue = session.queue.filter((one) => one !== queued);
         this.#drawQueue();
       });
       return el("li", { class: "ui-queued" }, el("span", { class: "ui-queued-label" }, "Queued"),
         el("span", { class: "ui-queued-text", title: queued.text }, queued.text),
         queued.files.length ? el("span", { class: "ui-queued-files" }, `${queued.files.length} file${queued.files.length === 1 ? "" : "s"}`) : null,
         remove);
-    }), ...(chat.queue.length ? [el("li", { class: "ui-queue-foot" }, now)] : []));
+    }), ...(session.queue.length ? [el("li", { class: "ui-queue-foot" }, now)] : []));
   }
 
   /**
-   * Send a message of a chat now: it starts its turn.
-   * @param {Chat} chat @param {string} message @param {import("../core/protocol.js").AttachedFile[]} files
+   * Send a message of a session now: it starts its turn.
+   * @param {Session} session @param {string} message @param {import("../core/protocol.js").AttachedFile[]} files
    */
-  async #post(chat, message, files) {
-    const first = !chat.state.items.length;
-    if (!chat.id) {
-      chat.starting = true; // until the chat exists: a second send in it meanwhile waits in its queue
-      const started = await this.#started(firstWords(message)).finally(() => (chat.starting = false));
-      if (started !== chat) return;
+  async #post(session, message, files) {
+    const first = !session.state.items.length;
+    if (!session.id) {
+      session.starting = true; // until the session exists: a second send in it meanwhile waits in its queue
+      const started = await this.#started(firstWords(message)).finally(() => (session.starting = false));
+      if (started !== session) return;
     }
-    // The sites the message names: this chat may reach them at Limited web from now on.
-    const rules = this.#rules(chat);
+    // The sites the message names: this session may reach them at Limited from now on.
+    const rules = this.#rules(session);
     const found = sitesIn(message).filter((site) => !rules.sites.includes(site));
     if (found.length) {
-      await this.#changeRules(chat, { sites: [...rules.sites, ...found] });
-      if (rules.level === 2 && chat === this.chat) {
-        toast(`This chat may now reach ${found.join(", ")}.`, { action: { label: "Edit", run: () => this.#sitesDialog(chat) } });
+      await this.#changeRules(session, { sites: [...rules.sites, ...found] });
+      if (rules.level === 2 && session === this.session) {
+        toast(`Allowed: ${found.join(", ")}`, { action: { label: "Edit", run: () => this.#sitesDialog(session) } });
       }
     }
     /** @type {import("../core/protocol.js").ImageRef[]} */
@@ -1245,19 +1242,19 @@ class App {
     const seeing = this.config.vision && files.some((file) => /\.(png|jpe?g|gif|webp|svg|bmp|pdf)$/i.test(file.path));
     /** @type {import("../core/protocol.js").UserItem} */
     const item = { id: newId(), type: "user", text: message, ...(files.length ? { files } : {}), ...(seeing ? { images } : {}) };
-    addMessage(chat.state, item.id, message, files, images);
-    if (chat === this.chat) {
+    addMessage(session.state, item.id, message, files, images);
+    if (session === this.session) {
       this.transcript.stickToBottom();
       this.#draw();
     }
-    if (seeing) chat.busy = true; // a message sent meanwhile waits in the queue
+    if (seeing) session.busy = true; // a message sent meanwhile waits in the queue
     if (seeing) { // the images among the files, as the model sees them: as many as fit in 40% of the context window,
       // and with the message in all of it
-      const ratio = chat.ratio ?? 1;
+      const ratio = session.ratio ?? 1;
       const room = Math.min(this.#window() * 0.4, this.#window() - estimate(this.#request("", [{ ...item, images: [] }]), ratio).total);
       const fits = (/** @type {import("../core/protocol.js").ImageRef} */ image) => imageTokens([...images, image]) * ratio <= room;
       for (const file of files) {
-        const stored = this.store.get(file.path, chat.id);
+        const stored = this.store.get(file.path, session.id);
         if (!stored) continue;
         try {
           if (/^image\/(png|jpeg|gif|webp|svg\+xml|bmp)$/.test(stored.type)) {
@@ -1277,29 +1274,29 @@ class App {
           }
         } catch { /* not readable as a picture: it stays a file */ }
         if (images.length >= MAX_IMAGES) break;
-        if (chat === this.chat) this.#draw();
+        if (session === this.session) this.#draw();
       }
       if (!images.length) delete item.images;
-      chat.busy = false;
+      session.busy = false;
     }
     if (first) {
-      const id = /** @type {string} */ (chat.id);
-      const named = this.store.chats.get(id)?.title;
-      if (message.trim() && chat.chips.length === 0 && files.length && named === (files.length === 1 ? files[0].path : `${files.length} files`)) {
+      const id = /** @type {string} */ (session.id);
+      const named = this.store.sessions.get(id)?.title;
+      if (message.trim() && session.chips.length === 0 && files.length && named === (files.length === 1 ? files[0].path : `${files.length} files`)) {
         await this.store.rename(id, firstWords(message), "words");
       }
     }
-    await this.#turn(chat, [item]);
+    await this.#turn(session, [item]);
     // The title: written by the model after the first message and its answer, and again after the second.
-    const exchanges = chat.state.items.filter((one) => one.type === "user").length;
-    if (chat.id && exchanges <= 2) void this.#writeTitle(chat.id, this.#conversation(chat));
+    const exchanges = session.state.items.filter((one) => one.type === "user").length;
+    if (session.id && exchanges <= 2) void this.#writeTitle(session.id, this.#conversation(session));
   }
 
-  /** The chat so far, short, for its title: each message, the agent's answer to it, and the files. @param {Chat} chat */
-  #conversation(chat) {
+  /** The session so far, short, for its title: each message, the agent's answer to it, and the files. @param {Session} session */
+  #conversation(session) {
     const parts = [];
     let answer = "";
-    for (const item of chat.state.items) {
+    for (const item of session.state.items) {
       if (item.type === "user") {
         if (answer) parts.push(`The agent answered: ${answer.slice(0, 1200)}`);
         answer = "";
@@ -1308,35 +1305,35 @@ class App {
       } else if (item.type === "assistant" && item.text) answer = item.text;
     }
     if (answer) parts.push(`The agent answered: ${answer.slice(0, 1200)}`);
-    const made = chat.id ? this.store.list(chat.id).map((file) => file.path).slice(0, 8) : [];
-    if (made.length) parts.push(`Files in the chat: ${made.join(", ")}`);
+    const made = session.id ? this.store.list(session.id).map((file) => file.path).slice(0, 8) : [];
+    if (made.length) parts.push(`Files in the session: ${made.join(", ")}`);
     return parts.join("\n\n");
   }
 
   /**
-   * One turn of a chat, which goes on whichever chat is shown.
-   * @param {Chat} chat @param {import("../core/protocol.js").Item[]} begin
+   * One turn of a session, which goes on whichever session is shown.
+   * @param {Session} session @param {import("../core/protocol.js").Item[]} begin
    * @param {{call_id: string, name: string, input: Record<string, unknown>}[]} [rerun] calls to run first (Continue)
    */
-  async #turn(chat, begin, rerun = []) {
-    const chatId = /** @type {string} */ (chat.id);
-    const state = chat.state;
+  async #turn(session, begin, rerun = []) {
+    const sessionId = /** @type {string} */ (session.id);
+    const state = session.state;
     const draw = (/** @type {"all" | "live"} */ change = "all") => {
-      if (this.chat === chat) this.#draw(change);
+      if (this.session === session) this.#draw(change);
     };
     const controller = new AbortController();
-    chat.controller = controller;
+    session.controller = controller;
     /** @type {() => void} */
     let ended = () => {};
-    chat.finished = new Promise((resolve) => (ended = resolve));
+    session.finished = new Promise((resolve) => (ended = resolve));
     state.outcome = null;
     this.#drawRail();
     draw();
     const history = state.items;
     const progress = [...history, ...begin];
-    chat.progress = progress;
+    session.progress = progress;
     // Saved as interrupted while it works: a reload or a closed tab finds Continue there (the end saves how it ended).
-    const keep = () => void this.store.saveItems(chatId, [...progress], INTERRUPTED);
+    const keep = () => void this.store.saveItems(sessionId, [...progress], INTERRUPTED);
     keep();
     /** @type {import("../core/loop.js").ToolListener} */
     const onTool = (callId, phase, done) => {
@@ -1349,15 +1346,15 @@ class App {
     };
     if (rerun.length) {
       try {
-        await runTools(this.#toolsOf(chat), rerun, controller.signal, onTool, newId, begin);
+        await runTools(this.#toolsOf(session), rerun, controller.signal, onTool, newId, begin);
       } catch { /* Stopped again: what finished is kept, the model is not asked */ }
     }
     const result = controller.signal.aborted
       ? { status: /** @type {const} */ ("stopped"), items: [...begin], usage: null, error: null }
       : await runTurn({
-      history, start: begin, tools: this.#toolsOf(chat), offered: offeredTools(this.config), modelId: this.config.model || MODEL_ID, newId,
+      history, start: begin, tools: this.#toolsOf(session), offered: offeredTools(this.config), modelId: this.config.model || MODEL_ID, newId,
       signal: controller.signal,
-      prepare: (all, signal) => this.#prepare(chat, all, signal),
+      prepare: (all, signal) => this.#prepare(session, all, signal),
       onItem: (item) => {
         progress.push(item);
         keep();
@@ -1365,12 +1362,12 @@ class App {
         draw();
       },
       onUsage: (usage) => {
-        if (chat.sent && usage.input_tokens > 0) chat.ratio = Math.min(3, Math.max(0.3, usage.input_tokens / chat.sent));
-        if (this.chat === chat) this.#drawContext();
+        if (session.sent && usage.input_tokens > 0) session.ratio = Math.min(3, Math.max(0.3, usage.input_tokens / session.sent));
+        if (this.session === session) this.#drawContext();
       },
       step: async (items, signal, onEvent) => {
-        const request = this.#request(chatId, items);
-        chat.sent = estimate(request).total;
+        const request = this.#request(sessionId, items);
+        session.sent = estimate(request).total;
         return runModelStep({ request, callPrefix: `call_${newId()}`, signal, onEvent });
       },
       onStepStart: () => {
@@ -1396,8 +1393,8 @@ class App {
     }).catch((error) => ({ status: /** @type {const} */ ("failed"), items: [], usage: null,
       error: { code: "failed", message: String(error?.message || error), retryable: true } }));
     const items = [...history, ...result.items];
-    chat.controller = null;
-    chat.progress = undefined;
+    session.controller = null;
+    session.progress = undefined;
     const outcome = state.outcome;
     state.items = items;
     state.messages = messagesOf(items);
@@ -1406,31 +1403,31 @@ class App {
     state.outcome = result.status === "failed" ? (outcome ?? { kind: "failed", ...result.error })
       : result.status === "stopped" ? { kind: "stopped", code: controller.signal.aborted ? "stopped" : "steps", message: "",
         retryable: true } : null;
-    await this.store.saveItems(chatId, items, state.outcome);
+    await this.store.saveItems(sessionId, items, state.outcome);
     ended();
     this.#drawRail();
     draw();
     // The app as the person will use it, not as the agent's last test left it.
-    if (chat.panel.tested && chat.panel.shown && chat.panel.frame && /\.(html?|svg)$/i.test(chat.panel.shown)) {
-      chat.panel.tested = false;
-      void this.#show(chat, chat.panel.shown);
+    if (session.panel.tested && session.panel.shown && session.panel.frame && /\.(html?|svg)$/i.test(session.panel.shown)) {
+      session.panel.tested = false;
+      void this.#show(session, session.panel.shown);
     }
-    if (chat.sendAll && chat.queue.length) { // send now: all of the queue, as one message
-      chat.sendAll = false;
-      const all = this.#takeQueue(chat);
-      void this.#post(chat, all.text, all.files);
+    if (session.sendAll && session.queue.length) { // send now: all of the queue, as one message
+      session.sendAll = false;
+      const all = this.#takeQueue(session);
+      void this.#post(session, all.text, all.files);
       return;
     }
-    chat.sendAll = false;
-    const next = result.status === "done" ? chat.queue[0] : undefined;
+    session.sendAll = false;
+    const next = result.status === "done" ? session.queue[0] : undefined;
     if (next) {
-      chat.queue = chat.queue.filter((one) => one !== next);
-      if (this.chat === chat) this.#drawQueue();
-      void this.#post(chat, next.text, next.files);
+      session.queue = session.queue.filter((one) => one !== next);
+      if (this.session === session) this.#drawQueue();
+      void this.#post(session, next.text, next.files);
       return;
     }
-    if (this.chat !== chat && !controller.signal.aborted) {
-      const title = this.store.chats.get(chatId)?.title ?? "A chat";
+    if (this.session !== session && !controller.signal.aborted) {
+      const title = this.store.sessions.get(sessionId)?.title ?? "A session";
       toast(result.status === "failed" ? `"${title}" stopped with a problem`
         : result.status === "stopped" ? `"${title}" paused after many steps` : `"${title}" is done`,
         { error: result.status === "failed" });
@@ -1438,39 +1435,39 @@ class App {
   }
 
   #stop() {
-    this.chat.controller?.abort();
+    this.session.controller?.abort();
     this.#draw();
   }
 
   /**
-   * Put a message of the chat back in the composer, to change and send again. While the agent works it goes on until
+   * Put a message of the session back in the composer, to change and send again. While the agent works it goes on until
    * the changed message is sent (sending it stops the agent); Cancel leaves it at work.
-   * @param {Chat} chat @param {string} id
+   * @param {Session} session @param {string} id
    */
-  #editMessage(chat, id) {
-    const item = (chat.progress ?? chat.state.items).find((one) => one.id === id); // the turn at work holds its message
+  #editMessage(session, id) {
+    const item = (session.progress ?? session.state.items).find((one) => one.id === id); // the turn at work holds its message
     if (item?.type !== "user") return;
-    chat.editing = { id, files: [] };
-    chat.chips = (item.files ?? []).filter((file) => this.store.get(file.path, chat.id))
+    session.editing = { id, files: [] };
+    session.chips = (item.files ?? []).filter((file) => this.store.get(file.path, session.id))
       .map((file) => ({ key: newId(), name: file.path, size: file.size, state: /** @type {const} */ ("ready"), path: file.path }));
-    this.composer.setChips(chat.chips);
+    this.composer.setChips(session.chips);
     this.composer.setText(item.text);
-    chat.draft = item.text;
+    session.draft = item.text;
     this.composer.focus();
     this.#draw();
   }
 
-  /** The last answer written again: the turn after the last message runs anew. @param {Chat} chat */
-  async #retry(chat) {
-    if (chat.controller || !chat.id) return;
-    const at = chat.state.items.findLastIndex((item) => item.type === "user");
+  /** The last answer written again: the turn after the last message runs anew. @param {Session} session */
+  async #retry(session) {
+    if (session.controller || !session.id) return;
+    const at = session.state.items.findLastIndex((item) => item.type === "user");
     if (at < 0) return;
-    chat.state.items = chat.state.items.slice(0, at + 1);
-    chat.state.messages = messagesOf(chat.state.items);
-    chat.state.outcome = null;
-    await this.store.saveItems(chat.id, chat.state.items, null);
+    session.state.items = session.state.items.slice(0, at + 1);
+    session.state.messages = messagesOf(session.state.items);
+    session.state.outcome = null;
+    await this.store.saveItems(session.id, session.state.items, null);
     this.transcript.stickToBottom();
-    await this.#turn(chat, []);
+    await this.#turn(session, []);
   }
 
   #drawModel() {
@@ -1491,12 +1488,12 @@ class App {
     const effort = effortOf(c);
     if (!effort) return;
     this.effortPanel.replaceChildren(el("p", { class: "ui-note ui-effort-lead" },
-      `How much ${c.name} thinks before each step (${effort.field}). A change counts from the agent's next step.`),
+      `Effort (${effort.field})`),
     el("div", { class: "ui-model-list" }, ...effort.choices.map((value) => {
       const current = value === effort.value;
       const pick = el("button", { type: "button", class: "ui-model-pick", "aria-current": current ? "true" : undefined },
         el("span", { class: "ui-model-name" }, effortName(value)),
-        value === "" ? el("span", { class: "ui-note" }, "Sends nothing: the model's own default.") : null);
+        value === "" ? el("span", { class: "ui-note" }, "Nothing sent") : null);
       pick.addEventListener("click", () => {
         this.effortPanel.hidePopover();
         this.#chooseEffort(value);
@@ -1608,7 +1605,6 @@ class App {
           })));
       });
       body.replaceChildren(el("h2", { id: "ui-models-title" }, "Models"),
-        el("p", { class: "ui-connect-lead" }, "The models this browser can think with. Choose the one a chat uses beside Send."),
         el("ul", { class: "ui-credential-list" }, ...kept.map((c) => {
           const edit = c.preset ? null : el("button", { type: "button", class: "button button-small button-quiet",
             "aria-label": `Change ${c.name}` }, "Edit");
@@ -1645,7 +1641,7 @@ class App {
    */
   #removeModel(c, after) {
     askDialog(document.body, { title: `Remove ${c.name}?`, confirm: "Remove", danger: true,
-      body: "This browser forgets its address and settings (your password manager keeps what it kept). Your chats stay.",
+      body: "Sessions are not deleted.",
       onConfirm: async () => {
         removeConnection(c.id);
         after?.();
@@ -1671,22 +1667,22 @@ class App {
     useConnection(c.id);
     setConnection(c);
     Object.assign(this.config, configOf(c));
-    for (const chat of [...this.open.values(), this.chat]) chat.tools = null; // view_image comes and goes with vision
+    for (const session of [...this.open.values(), this.session]) session.tools = null; // view_image comes and goes with vision
     this.#drawModel();
     this.#draw();
-    toast(same ? `${c.name} is saved.` : `The agent now thinks with ${c.name}.`);
+    toast(same ? `${c.name} is saved.` : `Model: ${c.name}`);
     void modelKey(c);
   }
 
   /**
    * A request of an app (frames/netshim.js): an address of this site's own (a relative one, as "data.csv") is
-   * the chat's file beside the app; any other goes through the web relay while the web is on.
+   * the session's file beside the app; any other goes through the web relay while the web is on.
    * @param {MessageEvent} event
    */
   async #appRequest(event) {
     const rendering = this.renders.get(/** @type {Window} */ (event.source));
-    const chat = rendering?.chat ?? [...this.open.values(), this.chat].find((one) => one.panel.frame?.contentWindow === event.source);
-    if (!chat) return;
+    const session = rendering?.session ?? [...this.open.values(), this.session].find((one) => one.panel.frame?.contentWindow === event.source);
+    if (!session) return;
     const { id, request } = event.data;
     const reply = (/** @type {object} */ body, /** @type {Transferable[]} */ transfer = []) =>
       /** @type {Window} */ (event.source).postMessage({ frameNet: 1, id, ...body }, "*", transfer);
@@ -1695,7 +1691,7 @@ class App {
     try {
       url = new URL(String(request?.url));
     } catch {
-      return reply({ error: "That is not a web address." });
+      return reply({ error: "Not a web address." });
     }
     if (rendering) { // a site's page being read: everything it asks for is of its site, through the relay
       if (url.origin === location.origin) return reply({ error: "Not a file of the site." });
@@ -1703,7 +1699,7 @@ class App {
       rendering.requests++;
       try {
         const answer = await relayed({ url: url.href, method, headers: request?.headers ?? {},
-          body: request?.body instanceof ArrayBuffer ? request.body : null }, rendering.signal, /** @type {string} */ (chat.id));
+          body: request?.body instanceof ArrayBuffer ? request.body : null }, rendering.signal, /** @type {string} */ (session.id));
         reply({ answer }, [answer.bytes]);
       } catch (error) {
         rendering.failed++;
@@ -1714,44 +1710,44 @@ class App {
       }
       return;
     }
-    if (url.origin === location.origin) { // relative to the app: a file of the chat
-      const { path, file } = this.#appFile(chat, url);
+    if (url.origin === location.origin) { // relative to the app: a file of the session
+      const { path, file } = this.#appFile(session, url);
       const empty = (/** @type {number} */ status, /** @type {string} */ statusText) =>
         reply({ answer: { status, statusText, url: url.href, headers: {}, bytes: new ArrayBuffer(0) } });
       if (method !== "GET" && method !== "HEAD") {
-        chat.panel.webLog?.push(`${method} ${path} (a chat file) 405: an app cannot change files`);
+        session.panel.webLog?.push(`${method} ${path} (a session file) 405: an app cannot change files`);
         return empty(405, "Method Not Allowed");
       }
-      chat.panel.webLog?.push(`${method} ${path} (a chat file) ${file ? 200 : 404}`);
+      session.panel.webLog?.push(`${method} ${path} (a session file) ${file ? 200 : 404}`);
       if (!file) return empty(404, "Not Found");
       const bytes = method === "HEAD" ? new ArrayBuffer(0) : file.bytes.slice(0);
       return reply({ answer: { status: 200, statusText: "OK", url: url.href, headers: { "content-type": file.type }, bytes } }, [bytes]);
     }
     try {
-      if (this.#level(chat) < 3) throw new Error("This chat has no apps.");
+      if (this.#level(session) < 3) throw new Error("This session has no apps.");
       const answer = await relayed({ url: url.href, method, headers: request?.headers ?? {},
-        body: request?.body instanceof ArrayBuffer ? request.body : null }, undefined, /** @type {string} */ (chat.id));
-      chat.panel.webLog?.push(`${method} ${answer.url} ${answer.status}`);
+        body: request?.body instanceof ArrayBuffer ? request.body : null }, undefined, /** @type {string} */ (session.id));
+      session.panel.webLog?.push(`${method} ${answer.url} ${answer.status}`);
       reply({ answer }, [answer.bytes]);
     } catch (error) {
-      chat.panel.webLog?.push(`${method} ${url.href} failed: ${error instanceof Error ? error.message : error}`);
+      session.panel.webLog?.push(`${method} ${url.href} failed: ${error instanceof Error ? error.message : error}`);
       reply({ error: error instanceof Error ? error.message : String(error) });
     }
   }
 
-  /** What an app keeps in its localStorage (frames/app.html), kept with the chat for that file. @param {MessageEvent} event */
+  /** What an app keeps in its localStorage (frames/app.html), kept with the session for that file. @param {MessageEvent} event */
   #appKeeps(event) {
-    const chat = [...this.open.values(), this.chat].find((one) => one.panel.frame?.contentWindow === event.source);
+    const session = [...this.open.values(), this.session].find((one) => one.panel.frame?.contentWindow === event.source);
     const items = event.data.items;
-    if (!chat?.id || !chat.panel.shown || !items || typeof items !== "object") return;
-    if (chat.panel.testing || chat.panel.frame?.dataset.agent) { // what a test does to it is not kept: the person's app stays as they left it
+    if (!session?.id || !session.panel.shown || !items || typeof items !== "object") return;
+    if (session.panel.testing || session.panel.frame?.dataset.agent) { // what a test does to it is not kept: the person's app stays as they left it
       const note = "localStorage changed by the test: not kept (the user's app keeps what the user saved)";
-      if (chat.panel.webLog && !chat.panel.webLog.includes(note)) chat.panel.webLog.push(note);
+      if (session.panel.webLog && !session.panel.webLog.includes(note)) session.panel.webLog.push(note);
       return;
     }
     const kept = Object.fromEntries(Object.entries(items).filter(([k, v]) => typeof k === "string" && typeof v === "string"));
     if (JSON.stringify(kept).length > 6_000_000) return;
-    void this.store.keepAppStorage(chat.id, chat.panel.shown, kept);
+    void this.store.keepAppStorage(session.id, session.panel.shown, kept);
   }
 
   /**
@@ -1760,12 +1756,12 @@ class App {
    * @param {MessageEvent} event
    */
   #appDownloads(event) {
-    const chat = [...this.open.values(), this.chat].find((one) => one.panel.frame?.contentWindow === event.source);
+    const session = [...this.open.values(), this.session].find((one) => one.panel.frame?.contentWindow === event.source);
     const { name, mime, bytes } = event.data;
-    if (!chat || !(bytes instanceof ArrayBuffer)) return;
+    if (!session || !(bytes instanceof ArrayBuffer)) return;
     const file = String(name || "download").replace(/[\\/]/g, "_").slice(0, 200);
-    if (chat.panel.testing) {
-      chat.panel.webLog?.push(`downloaded ${file} (${size(bytes.byteLength)}; not saved during a test, for the user it is)`);
+    if (session.panel.testing) {
+      session.panel.webLog?.push(`downloaded ${file} (${size(bytes.byteLength)}; not saved during a test, for the user it is)`);
       return;
     }
     const url = URL.createObjectURL(new Blob([bytes], { type: String(mime || "application/octet-stream") }));
@@ -1778,29 +1774,29 @@ class App {
 
   /** An app opens an address (a link, window.open): see #appGoes. @param {MessageEvent} event @param {string} url */
   #appOpens(event, url) {
-    const chat = [...this.open.values(), this.chat].find((one) => one.panel.frame?.contentWindow === event.source);
-    if (chat && /^https?:\/\//i.test(url)) this.#appGoes(chat, url);
+    const session = [...this.open.values(), this.session].find((one) => one.panel.frame?.contentWindow === event.source);
+    if (session && /^https?:\/\//i.test(url)) this.#appGoes(session, url);
   }
 
   /**
-   * Where an app sends the person (a link, window.open, location.href): a file of the chat (a relative address, as
+   * Where an app sends the person (a link, window.open, location.href): a file of the session (a relative address, as
    * "about.html") shows in the panel; an address elsewhere opens in a new tab while the web is on. During the agent's
    * test, it is noted in the report instead.
-   * @param {Chat} chat @param {string} url
+   * @param {Session} session @param {string} url
    */
-  #appGoes(chat, url) {
+  #appGoes(session, url) {
     if (this.#isOwn(url)) {
-      const { path, file } = this.#appFile(chat, new URL(url));
-      if (chat.panel.testing) {
-        chat.panel.webLog?.push(file ? `went to ${path} (a chat file; the panel shows it to the user, `
-          + "not during a test: test it with its own open_page)" : `went to ${path}, which is not a chat file`);
-      } else if (file) void this.#show(chat, path);
-      else toast(`The app links to ${path}, which is not a file in this chat.`);
+      const { path, file } = this.#appFile(session, new URL(url));
+      if (session.panel.testing) {
+        session.panel.webLog?.push(file ? `went to ${path} (a session file; the panel shows it to the user, `
+          + "not during a test: test it with its own open_page)" : `went to ${path}, which is not a session file`);
+      } else if (file) void this.#show(session, path);
+      else toast(`The app links to ${path}, which is not a file in this session.`);
       return;
     }
-    if (chat.panel.testing) chat.panel.webLog?.push(`opened ${url} (it opens in a new tab for the user; not during a test)`);
-    else if (webFor(chat.id)) window.open(url, "_blank", "noopener,noreferrer");
-    else toast(`The app tried to open ${url}, but this chat has no web.`);
+    if (session.panel.testing) session.panel.webLog?.push(`opened ${url} (it opens in a new tab for the user; not during a test)`);
+    else if (webFor(session.id)) window.open(url, "_blank", "noopener,noreferrer");
+    else toast(`The app tried to open ${url}, but this session has no web.`);
   }
 
   /** An address of this site's own (an app's relative address resolves to one). @param {string} url */
@@ -1813,21 +1809,21 @@ class App {
   }
 
   /**
-   * The chat's file an app names by a relative address. The app's page is at /frames/app/<its path>, so "data.csv"
+   * The session's file an app names by a relative address. The app's page is at /frames/app/<its path>, so "data.csv"
    * of "site/index.html" arrives as /frames/app/site/data.csv: site/data.csv, or else (written as if from the top of
-   * the chat's files) data.csv.
-   * @param {Chat} chat @param {URL} url @returns {{path: string, file: ReturnType<Store["get"]>}}
+   * the session's files) data.csv.
+   * @param {Session} session @param {URL} url @returns {{path: string, file: ReturnType<Store["get"]>}}
    */
-  #appFile(chat, url) {
+  #appFile(session, url) {
     let asked = url.pathname.replace(/^\/frames\/app\//, "").replace(/^\/frames\//, "").replace(/^\//, "");
     try {
       asked = decodeURIComponent(asked);
     } catch { /* as it is */ }
-    const exact = this.store.get(asked, chat.id);
+    const exact = this.store.get(asked, session.id);
     if (exact) return { path: asked, file: exact };
-    const shown = chat.panel.shown ?? "";
+    const shown = session.panel.shown ?? "";
     const folder = shown.includes("/") ? shown.slice(0, shown.lastIndexOf("/") + 1) : "";
-    const top = folder && asked.startsWith(folder) ? this.store.get(asked.slice(folder.length), chat.id) : null;
+    const top = folder && asked.startsWith(folder) ? this.store.get(asked.slice(folder.length), session.id) : null;
     return top ? { path: asked.slice(folder.length), file: top } : { path: asked, file: null };
   }
 
@@ -1836,38 +1832,38 @@ class App {
     return Number(this.config.context_window) || 32_768;
   }
 
-  /** The request of a chat's next step. @param {string} chatId @param {import("../core/protocol.js").Item[]} items */
-  #request(chatId, items) {
+  /** The request of a session's next step. @param {string} sessionId @param {import("../core/protocol.js").Item[]} items */
+  #request(sessionId, items) {
     return { ...buildRequest({ model: this.config.model || MODEL_ID, system: systemPrompt(), items,
       tools: offeredTools(this.config), reasoningField: this.config.reasoning_field ?? null, modelId: this.config.model || MODEL_ID,
       vision: Boolean(this.config.vision), apiItems: this.connection.api === "responses" }), ...effortBody(this.config.effort) };
   }
 
-  /** How full a chat's context is now. @param {Chat} chat */
-  #fill(chat) {
-    const items = chat.progress ?? chat.state.items;
-    return estimate(this.#request(/** @type {string} */ (chat.id), items), chat.ratio ?? 1);
+  /** How full a session's context is now. @param {Session} session */
+  #fill(session) {
+    const items = session.progress ?? session.state.items;
+    return estimate(this.#request(/** @type {string} */ (session.id), items), session.ratio ?? 1);
   }
 
   /**
    * Before each step of a turn: a context that is nearly full is compacted, and what changed is told (a note). The
    * compaction and the note are the turn's next items.
-   * @param {Chat} chat @param {import("../core/protocol.js").Item[]} all @param {AbortSignal | undefined} signal
+   * @param {Session} session @param {import("../core/protocol.js").Item[]} all @param {AbortSignal | undefined} signal
    */
-  async #prepare(chat, all, signal) {
-    const compaction = await this.#compactIfDue(chat, all, signal);
-    const note = await this.#note(chat, compaction ? [...all, compaction] : all);
+  async #prepare(session, all, signal) {
+    const compaction = await this.#compactIfDue(session, all, signal);
+    const note = await this.#note(session, compaction ? [...all, compaction] : all);
     return [compaction, note];
   }
 
   /**
-   * What the agent is told before its next step (runtime/state.js): everything at a chat's start and
+   * What the agent is told before its next step (runtime/state.js): everything at a session's start and
    * after a compaction, else what the user changed since it was last told; null when nothing did.
-   * @param {Chat} chat @param {import("../core/protocol.js").Item[]} all
+   * @param {Session} session @param {import("../core/protocol.js").Item[]} all
    * @returns {Promise<import("../core/protocol.js").NoteItem | null>}
    */
-  async #note(chat, all) {
-    const id = /** @type {string} */ (chat.id);
+  async #note(session, all) {
+    const id = /** @type {string} */ (session.id);
     const now = stateOf(this.store, id);
     const { text, label } = told(this.store.toldOf(id), now, this.store, id);
     await this.store.setTold(id, now);
@@ -1876,9 +1872,9 @@ class App {
 
   /**
    * A compaction, when the context is full enough, else null.
-   * @param {Chat} chat @param {import("../core/protocol.js").Item[]} all @param {AbortSignal | undefined} signal
+   * @param {Session} session @param {import("../core/protocol.js").Item[]} all @param {AbortSignal | undefined} signal
    */
-  async #compactIfDue(chat, all, signal) {
+  async #compactIfDue(session, all, signal) {
     const since = all.findLastIndex((item) => item.type === "compaction");
     const fresh = all.slice(since + 1);
     // Only once the model has taken a step since the last compaction, and has seen the images tools showed since its
@@ -1886,104 +1882,104 @@ class App {
     if (!fresh.some((item) => item.type === "assistant")) return null;
     const unseen = all.slice(all.findLastIndex((item) => item.type === "assistant") + 1);
     if (unseen.some((item) => item.type === "tool_result" && item.images?.length)) return null;
-    const { total } = estimate(this.#request(/** @type {string} */ (chat.id), all), chat.ratio ?? 1);
+    const { total } = estimate(this.#request(/** @type {string} */ (session.id), all), session.ratio ?? 1);
     if (total < this.#window() * COMPACT_AT) return null;
-    return this.#compaction(chat, all, signal, { auto: true });
+    return this.#compaction(session, all, signal, { auto: true });
   }
 
   /**
    * The conversation so far summarized, as a compaction item.
-   * @param {Chat} chat @param {import("../core/protocol.js").Item[]} all @param {AbortSignal | undefined} signal
+   * @param {Session} session @param {import("../core/protocol.js").Item[]} all @param {AbortSignal | undefined} signal
    * @param {{auto: boolean, focus?: string}} how
    * @returns {Promise<import("../core/protocol.js").CompactionItem>}
    */
-  async #compaction(chat, all, signal, { auto, focus = "" }) {
-    chat.compacting = true;
-    if (this.chat === chat) this.#draw();
+  async #compaction(session, all, signal, { auto, focus = "" }) {
+    session.compacting = true;
+    if (this.session === session) this.#draw();
     try {
-      const before = estimate(this.#request(/** @type {string} */ (chat.id), all), chat.ratio ?? 1).total;
+      const before = estimate(this.#request(/** @type {string} */ (session.id), all), session.ratio ?? 1).total;
       // The person's latest message without an answer is not summarized: it goes on after the summary as it was
       // written (core/openai.js).
       const last = all.findLast((item) => item.type === "user");
       const answered = all.at(-1)?.type === "assistant" && /** @type {any} */ (all.at(-1)).tool_calls.length === 0;
       const keep = last && !answered ? last.id : "";
-      const reserve = estimate(this.#request("", last && keep ? [last] : []), chat.ratio ?? 1).total;
+      const reserve = estimate(this.#request("", last && keep ? [last] : []), session.ratio ?? 1).total;
       const summary = await summarize({ items: all.filter((item) => item.id !== keep), model: this.config.model || MODEL_ID,
-        extra: this.config.side_extra, signal, focus, contextWindow: this.#window(), ratio: chat.ratio ?? 1, reserve });
-      await this.store.setTold(/** @type {string} */ (chat.id), null); // after it, the agent is told everything again
+        extra: this.config.side_extra, signal, focus, contextWindow: this.#window(), ratio: session.ratio ?? 1, reserve });
+      await this.store.setTold(/** @type {string} */ (session.id), null); // after it, the agent is told everything again
       return { id: newId(), type: "compaction", summary, tokens_before: Math.round(before), auto, ...(keep ? { keep } : {}) };
     } finally {
-      chat.compacting = false;
-      if (this.chat === chat) this.#draw();
+      session.compacting = false;
+      if (this.session === session) this.#draw();
     }
   }
 
   /**
-   * Compact a chat now (the Compact button, or /compact). Says whether it started.
-   * @param {Chat} chat @param {string} focus @returns {Promise<boolean>}
+   * Compact a session now (the Compact button, or /compact). Says whether it started.
+   * @param {Session} session @param {string} focus @returns {Promise<boolean>}
    */
-  async #compactNow(chat, focus = "") {
-    const limit = focusLimit(this.#window(), chat.ratio ?? 1);
+  async #compactNow(session, focus = "") {
+    const limit = focusLimit(this.#window(), session.ratio ?? 1);
     if (focus.length > limit) {
-      toast(`The text after /compact is too long: ${focus.length.toLocaleString("en")} characters, at most `
-        + `${limit.toLocaleString("en")} here.`, { error: true });
+      toast(`Too long after /compact: ${focus.length.toLocaleString("en")} characters (max ${limit.toLocaleString("en")}).`,
+        { error: true });
       return false;
     }
-    if (chat.controller || chat.busy) {
-      toast("The agent is at work: it compacts by itself when the context fills up. Try again when it is done.");
+    if (session.controller || session.busy) {
+      toast("The agent is working.");
       return false;
     }
-    if (!chat.id || !chat.state.items.length) {
-      toast("There is nothing to compact yet.");
+    if (!session.id || !session.state.items.length) {
+      toast("Nothing to compact.");
       return false;
     }
-    if (chat.state.items.at(-1)?.type === "compaction") {
-      toast("The chat was just compacted.");
+    if (session.state.items.at(-1)?.type === "compaction") {
+      toast("The session was just compacted.");
       return false;
     }
-    if (chat.editing) {
-      chat.editing = undefined;
-      chat.chips = [];
-      if (this.chat === chat) this.composer.setChips([]);
+    if (session.editing) {
+      session.editing = undefined;
+      session.chips = [];
+      if (this.session === session) this.composer.setChips([]);
     }
     const controller = new AbortController();
-    chat.controller = controller;
+    session.controller = controller;
     this.#drawRail();
     try {
-      const item = await this.#compaction(chat, chat.state.items, controller.signal, { auto: false, focus });
-      chat.state.items = [...chat.state.items, item];
-      chat.state.messages = messagesOf(chat.state.items);
-      await this.store.saveItems(/** @type {string} */ (chat.id), chat.state.items, chat.state.outcome);
-      if (this.chat === chat) this.transcript.stickToBottom();
+      const item = await this.#compaction(session, session.state.items, controller.signal, { auto: false, focus });
+      session.state.items = [...session.state.items, item];
+      session.state.messages = messagesOf(session.state.items);
+      await this.store.saveItems(/** @type {string} */ (session.id), session.state.items, session.state.outcome);
+      if (this.session === session) this.transcript.stickToBottom();
     } catch (error) {
       if (!controller.signal.aborted) toast(`Could not compact: ${error instanceof Error ? error.message : error}`, { error: true });
     } finally {
-      chat.controller = null;
+      session.controller = null;
       this.#drawRail();
-      if (this.chat === chat) this.#draw();
+      if (this.session === session) this.#draw();
     }
-    const next = controller.signal.aborted ? undefined : chat.queue[0]; // what was written meanwhile goes now
+    const next = controller.signal.aborted ? undefined : session.queue[0]; // what was written meanwhile goes now
     if (next) {
-      chat.queue = chat.queue.slice(1);
-      if (this.chat === chat) this.#drawQueue();
-      void this.#post(chat, next.text, next.files);
+      session.queue = session.queue.slice(1);
+      if (this.session === session) this.#drawQueue();
+      void this.#post(session, next.text, next.files);
     }
     return true;
   }
 
-  /** The ring in the header: how full the chat's context is. */
+  /** The ring in the header: how full the session's context is. */
   #drawContext() {
-    const chat = this.chat;
-    const items = chat.progress ?? chat.state.items;
-    this.contextButton.hidden = !chat.id || !items.length;
+    const session = this.session;
+    const items = session.progress ?? session.state.items;
+    this.contextButton.hidden = !session.id || !items.length;
     if (this.contextButton.hidden) return;
-    const { total } = this.#fill(chat);
+    const { total } = this.#fill(session);
     const share = Math.min(1, total / this.#window());
     const percent = Math.round(share * 100);
     const level = share >= COMPACT_AT ? "is-full" : share >= 0.5 ? "is-half" : "";
     this.contextButton.className = `ui-context ${level}`.trim();
     this.contextButton.style.setProperty("--fill", String(share));
-    this.contextButton.title = `Context: ${tokensText(total)} of ${tokensText(this.#window())} tokens (${percent}%). Click for details.`;
+    this.contextButton.title = `Context: ${tokensText(total)} of ${tokensText(this.#window())} tokens (${percent}%)`;
     this.contextButton.setAttribute("aria-label", this.contextButton.title);
     this.contextButton.replaceChildren(el("span", { class: "ui-ring", "aria-hidden": "true" }), el("span", {}, `${percent}%`));
     if (this.contextPanel.matches(":popover-open")) this.#fillContext();
@@ -1991,14 +1987,14 @@ class App {
 
   /** What fills the context, and Compact. */
   #fillContext() {
-    const chat = this.chat;
-    const items = chat.progress ?? chat.state.items;
-    const { total, parts, imageCount } = this.#fill(chat);
+    const session = this.session;
+    const items = session.progress ?? session.state.items;
+    const { total, parts, imageCount } = this.#fill(session);
     const window = this.#window();
     const share = (/** @type {number} */ n) => `${Math.max(0, (n / window) * 100).toFixed(1)}%`;
     const rows = /** @type {[string, number, string][]} */ ([
       ["Instructions and tools", parts.instructions, "a"],
-      ...(parts.notes ? /** @type {const} */ ([["Chat notes (NOTES.md)", parts.notes, "f"]]) : []), ["Messages", parts.messages, "c"],
+      ...(parts.notes ? /** @type {const} */ ([["Session notes (NOTES.md)", parts.notes, "f"]]) : []), ["Messages", parts.messages, "c"],
       ["Tool results", parts.results, "d"], [`Images (${imageCount} in view)`, parts.images, "e"]]);
     const compactions = items.filter((item) => item.type === "compaction").length;
     const compact = el("button", { type: "button", class: "button button-small" }, "Compact now");
@@ -2008,10 +2004,10 @@ class App {
       this.contextPanel.hidePopover();
       this.#modelsDialog();
     });
-    compact.disabled = Boolean(chat.controller);
+    compact.disabled = Boolean(session.controller);
     compact.addEventListener("click", () => {
       this.contextPanel.hidePopover();
-      void this.#compactNow(chat);
+      void this.#compactNow(session);
     });
     this.contextPanel.replaceChildren(
       el("h2", {}, "Context"),
@@ -2022,11 +2018,8 @@ class App {
         sized(el("span", { class: "ui-seg-limit", title: "Compacts by itself here" }), "left", `${COMPACT_AT * 100}%`)),
       el("ul", { class: "ui-context-rows" }, ...rows.map(([label, n, key]) => el("li", {},
         el("span", { class: `ui-dot ui-seg-${key}` }), el("span", {}, label), el("span", {}, tokensText(n))))),
-      el("p", { class: "ui-note" }, `What the model reads with each step. At ${COMPACT_AT * 100}% the chat is compacted by `
-        + "itself: the earlier part is summarized for the model (you still see all of it here). "
-        + (this.config.vision ? "Images: sent in the next step only; later steps get their path. " : "")
-        + (compactions ? `Compacted ${compactions === 1 ? "once" : `${compactions} times`} so far. ` : "")
-        + "Type /compact to compact now, optionally with what to keep (\"/compact keep the measurements\")."),
+      el("p", { class: "ui-note" }, `Compacts at ${COMPACT_AT * 100}%. `
+        + (compactions ? `Compacted ${compactions === 1 ? "once" : `${compactions} times`}. ` : "") + "/compact [what to keep]"),
       el("div", { class: "ui-context-actions" }, models, compact));
   }
 
@@ -2035,17 +2028,15 @@ class App {
     let used = "";
     try {
       const { usage = 0, quota = 0 } = await navigator.storage.estimate();
-      used = `${size(usage)} of the ${size(quota)} this browser allows`;
+      used = `Storage used: ${size(usage)} of ${size(quota)}`;
     } catch { /* not known */ }
-    const chats = this.store.chats.size;
-    const kept = `${chats ? `This browser keeps ${chats === 1 ? "1 chat and its files" : `${chats} chats and their files`}`
-      : "This browser keeps no chats yet"}${used ? ` (${used} in all)` : ""}. Nothing is kept anywhere else.`;
-    const apart = "Your models and credentials are kept apart: deleting the chats leaves them.";
+    const sessions = this.store.sessions.size;
     const back = /** @type {HTMLElement | null} */ (document.activeElement);
-    const close = el("button", { type: "button", class: chats ? "button button-quiet" : "button button-primary" }, "Close");
-    const wipe = chats ? el("button", { type: "button", class: "button button-danger" }, "Delete all chats") : null;
+    const close = el("button", { type: "button", class: sessions ? "button button-quiet" : "button button-primary" }, "Close");
+    const wipe = sessions ? el("button", { type: "button", class: "button button-danger" }, "Delete all sessions including files") : null;
     const dialog = /** @type {HTMLDialogElement} */ (el("dialog", { class: "dialog", "aria-labelledby": "ui-storage-title" },
-      el("div", { class: "dialog-form" }, el("h2", { id: "ui-storage-title" }, "Storage"), el("p", {}, kept), el("p", {}, apart),
+      el("div", { class: "dialog-form" }, el("h2", { id: "ui-storage-title" }, "Storage"), el("p", {}, `Sessions: ${sessions}`),
+        used ? el("p", {}, used) : null, el("p", {}, "Models and credentials are not deleted with the sessions."),
         el("div", { class: "form-actions" }, close, wipe))));
     close.addEventListener("click", () => dialog.close());
     dialog.addEventListener("click", (event) => event.target === dialog && dialog.close());
@@ -2054,10 +2045,10 @@ class App {
       if (back?.isConnected) back.focus();
       this.rail.menuClosed();
     });
-    wipe?.addEventListener("click", () => askDialog(document.body, { title: `Delete all ${chats === 1 ? "1 chat" : `${chats} chats`}?`,
-      confirm: "Delete all chats", danger: true, body: "Their files go with them. This cannot be undone.",
+    wipe?.addEventListener("click", () => askDialog(document.body, { title: sessions === 1 ? "Delete 1 session?" : `Delete all ${sessions} sessions?`,
+      confirm: "Delete all sessions including files", danger: true, body: "Their files are deleted too. This cannot be undone.",
       onConfirm: async () => {
-        for (const chat of this.open.values()) chat.controller?.abort();
+        for (const session of this.open.values()) session.controller?.abort();
         await this.store.deleteAll();
         try {
           for (const key of Object.keys(localStorage)) if (key.startsWith("draft.")) localStorage.removeItem(key);
@@ -2072,35 +2063,35 @@ class App {
   /** @param {File[]} files */
   async #attach(files) {
     for (const file of files.filter((one) => one.size > MAX_ATTACH)) {
-      toast(`${file.name} is too large (${size(file.size)}; at most ${size(MAX_ATTACH)}).`, { error: true });
+      toast(`${file.name}: too large (${size(file.size)}, max ${size(MAX_ATTACH)})`, { error: true });
     }
     files = files.filter((one) => one.size <= MAX_ATTACH);
     if (!files.length) return;
-    const chat = await this.#started(files.length === 1 ? files[0].name : `${files.length} files`);
-    const chatId = /** @type {string} */ (chat.id);
+    const session = await this.#started(files.length === 1 ? files[0].name : `${files.length} files`);
+    const sessionId = /** @type {string} */ (session.id);
     if (!filesClosed() && !window.matchMedia(COVERS).matches) this.#openFiles(true);
     const drawChips = () => {
-      if (this.chat === chat) this.composer.setChips(chat.chips);
+      if (this.session === session) this.composer.setChips(session.chips);
     };
     for (const file of files) {
       const chip = { key: newId(), name: file.name, size: file.size, state: /** @type {const} */ ("uploading"), path: "" };
-      chat.chips = [...chat.chips, chip];
+      session.chips = [...session.chips, chip];
       drawChips();
       try {
-        const path = this.store.freePath(file.name.replace(/[\\/]/g, "_"), chatId);
+        const path = this.store.freePath(file.name.replace(/[\\/]/g, "_"), sessionId);
         const bytes = await file.arrayBuffer();
-        await this.store.put(path, bytes, file.type, chatId);
+        await this.store.put(path, bytes, file.type, sessionId);
         if (/\.xlsx$/i.test(path)) { // the model is told its sheets (read_xlsx reads the first unless told)
           const sheets = await sheetNames(bytes);
-          if (sheets.length) await this.store.annotate(path, `sheets: ${sheets.map((name) => JSON.stringify(name)).join(", ")}`, chatId);
+          if (sheets.length) await this.store.annotate(path, `sheets: ${sheets.map((name) => JSON.stringify(name)).join(", ")}`, sessionId);
         }
-        if (!chat.chips.some((one) => one.key === chip.key)) { // removed while it was read
-          await this.store.remove(path, chatId);
+        if (!session.chips.some((one) => one.key === chip.key)) { // removed while it was read
+          await this.store.remove(path, sessionId);
           continue;
         }
-        chat.chips = chat.chips.map((one) => (one.key === chip.key ? { ...one, state: "ready", path } : one));
+        session.chips = session.chips.map((one) => (one.key === chip.key ? { ...one, state: "ready", path } : one));
       } catch {
-        chat.chips = chat.chips.map((one) => (one.key === chip.key ? { ...one, state: "failed" } : one));
+        session.chips = session.chips.map((one) => (one.key === chip.key ? { ...one, state: "failed" } : one));
       }
       drawChips();
     }
@@ -2137,30 +2128,30 @@ class App {
     const files = this.store.list();
     /** @type {HTMLElement} */ (this.sideToggle.querySelector(".files-count")).textContent = files.length ? String(files.length) : "";
     /** @type {HTMLElement} */ (this.filesFold.querySelector(".ui-count")).textContent = files.length ? ` (${files.length})` : "";
-    // the chat's notes (NOTES.md) first: the agent always reads it
+    // the session's notes (NOTES.md) first: the agent always reads it
     const ordered = [...files.filter((file) => file.path === NOTES), ...files.filter((file) => file.path !== NOTES)];
     this.fileRows.replaceChildren(...(files.length ? ordered.map((file) => {
       const notes = file.path === NOTES;
       const open = el("button", { type: "button", class: "link-button ui-file-name", title: notes
-        ? "This chat's notes: the agent keeps what must be remembered here, and reads it at every step" : `Show ${file.path}` },
-      file.path, notes ? el("span", { class: "ui-file-tag" }, "notes for this chat") : null);
+        ? "Session notes" : `Show ${file.path}` },
+      file.path, notes ? el("span", { class: "ui-file-tag" }, "notes for this session") : null);
       open.addEventListener("click", () => {
-        this.chat.side = true;
+        this.session.side = true;
         this.#openSide(true);
-        void this.#show(this.chat, file.path);
+        void this.#show(this.session, file.path);
       });
       const download = el("button", { type: "button", class: "button button-small button-quiet", title: "Download",
         "aria-label": `Download ${file.path}` }, icon("download"));
       download.addEventListener("click", () => this.#download(file.path));
       const remove = el("button", { type: "button", class: "button button-small button-quiet", title: "Delete",
         "aria-label": `Delete ${file.path}` }, icon("close"));
-      remove.addEventListener("click", () => this.chat.panel.testing && this.chat.panel.shown === file.path
-        ? toast("The agent is testing this file. Try again when the test is done.")
+      remove.addEventListener("click", () => this.session.panel.testing && this.session.panel.shown === file.path
+        ? toast("The agent is testing this file.")
         : askDialog(document.body, { title: `Delete ${file.path}?`, confirm: "Delete",
-        danger: true, onConfirm: () => this.#removeFile(this.chat, file.path) }));
-      return el("li", { class: `ui-file${file.path === this.chat.panel.shown ? " is-shown" : ""}` }, open,
+        danger: true, onConfirm: () => this.#removeFile(this.session, file.path) }));
+      return el("li", { class: `ui-file${file.path === this.session.panel.shown ? " is-shown" : ""}` }, open,
         el("span", { class: "ui-file-size" }, size(file.size)), download, remove);
-    }) : [el("li", { class: "ui-note" }, "No files yet: attach some (paperclip, paste or drop), or let the agent make them.")]));
+    }) : [el("li", { class: "ui-note ui-files-empty" }, "No files yet")]));
   }
 
   /** @param {string} path */
@@ -2175,16 +2166,16 @@ class App {
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
-  /** The bar above the app: what the chat shown shows, and its app's errors. */
+  /** The bar above the app: what the session shown shows, and its app's errors. */
   #drawAppBar() {
-    const { panel } = this.chat;
+    const { panel } = this.session;
     const n = new Set(panel.errors).size;
     this.errorButton.hidden = !n;
     this.errorButton.textContent = `${n} ${n === 1 ? "error" : "errors"} · Fix`;
     this.shownName.textContent = panel.shown ?? "Nothing shown yet";
     this.downloadShown.hidden = !panel.shown;
     this.reload.hidden = !panel.frame;
-    const pages = this.#level(this.chat) < 3; // a chat without apps shows pages: shown again, not run
+    const pages = this.#level(this.session) < 3; // a session without apps shows pages: shown again, not run
     this.reload.textContent = pages ? "Show" : "Run";
     this.reload.title = pages ? "Show the page again" : "Run the app again";
     this.codeButton.hidden = !panel.shown || panel.editor || !/\.(html?|svg|md)$/i.test(panel.shown);
@@ -2196,47 +2187,47 @@ class App {
     this.#drawFiles();
   }
 
-  /** Expand: the app takes the whole window; the chat and the chat list step aside. @param {boolean} on */
+  /** Expand: the app takes the whole window; the session and the session list step aside. @param {boolean} on */
   #expand(on) {
-    // Back from the whole window on a narrow screen: back to the chat (the panel would cover it).
+    // Back from the whole window on a narrow screen: back to the session (the panel would cover it).
     if (!on && this.shell.classList.contains("ui-expanded") && window.matchMedia(COVERS).matches) {
-      this.chat.side = false;
+      this.session.side = false;
       this.#openSide(false);
     }
     this.shell.classList.toggle("ui-expanded", on);
-    this.expand.textContent = on ? "Back to chat" : "Expand";
+    this.expand.textContent = on ? "Back to session" : "Expand";
     this.expand.setAttribute("aria-pressed", String(on));
   }
 
-  /** A file's own text in the panel (the app stops meanwhile; Preview runs it again). @param {Chat} chat @param {string} path */
-  #showCode(chat, path) {
-    const file = this.store.get(path, chat.id);
+  /** A file's own text in the panel (the app stops meanwhile; Preview runs it again). @param {Session} session @param {string} path */
+  #showCode(session, path) {
+    const file = this.store.get(path, session.id);
     if (!file) return;
-    this.#setShown(chat, path, null);
-    chat.panel.code = true;
-    chat.panel.host.replaceChildren(el("pre", { class: "viewer-text ui-code" }, new TextDecoder().decode(file.bytes).slice(0, 500_000)));
-    if (chat === this.chat) this.#drawAppBar();
+    this.#setShown(session, path, null);
+    session.panel.code = true;
+    session.panel.host.replaceChildren(el("pre", { class: "viewer-text ui-code" }, new TextDecoder().decode(file.bytes).slice(0, 500_000)));
+    if (session === this.session) this.#drawAppBar();
   }
 
   /**
-   * The person changes a text file of the chat: its text in a field in the panel; Save keeps it (the agent reads the
+   * The person changes a text file of the session: its text in a field in the panel; Save keeps it (the agent reads the
    * file as it is then), Cancel shows the file again.
-   * @param {Chat} chat @param {string} path
+   * @param {Session} session @param {string} path
    */
-  #editFile(chat, path) {
-    const file = this.store.get(path, chat.id);
+  #editFile(session, path) {
+    const file = this.store.get(path, session.id);
     if (!file) return;
-    this.#setShown(chat, path, null);
-    chat.panel.editor = true;
+    this.#setShown(session, path, null);
+    session.panel.editor = true;
     const area = /** @type {HTMLTextAreaElement} */ (el("textarea", { class: "ui-editor-text", spellcheck: "false", "aria-label": `The text of ${path}` }));
     area.value = new TextDecoder().decode(file.bytes);
     const cancel = el("button", { type: "button", class: "button button-small button-quiet" }, "Cancel");
     const save = el("button", { type: "submit", class: "button button-small button-primary" }, "Save");
     const form = el("form", { class: "ui-editor" }, area, el("div", { class: "ui-editor-actions" },
-      el("span", { class: "ui-note" }, path === NOTES ? "The agent reads these notes at every step in this chat." : ""), cancel, save));
+      el("span", { class: "ui-note" }), cancel, save));
     const leave = () => {
-      chat.panel.editor = false;
-      void this.#show(chat, path);
+      session.panel.editor = false;
+      void this.#show(session, path);
     };
     cancel.addEventListener("click", leave);
     area.addEventListener("keydown", (event) => {
@@ -2247,17 +2238,17 @@ class App {
     });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (chat.controller) return void toast("The agent is working in this chat. Save again when it is done.");
+      if (session.controller) return void toast("The agent is working.");
       try {
-        await this.store.put(path, new TextEncoder().encode(area.value).buffer, file.type, /** @type {string} */ (chat.id));
+        await this.store.put(path, new TextEncoder().encode(area.value).buffer, file.type, /** @type {string} */ (session.id));
         toast(`${path} is saved.`);
         leave();
       } catch (error) {
         toast(`${path} could not be saved: ${error instanceof Error ? error.message : error}`, { error: true });
       }
     });
-    chat.panel.host.replaceChildren(form);
-    if (chat === this.chat) this.#drawAppBar();
+    session.panel.host.replaceChildren(form);
+    if (session === this.session) this.#drawAppBar();
     area.focus();
   }
 
@@ -2266,35 +2257,35 @@ class App {
    * panel never shows an old version: not while a test runs in it or the person edits it there.
    */
   #refreshShown() {
-    const chat = this.chat;
-    const path = chat.panel.shown;
-    if (!chat.id || !path || chat.panel.testing || chat.panel.editor || chat.panel.code) return;
-    const file = this.store.get(path, chat.id);
-    if (!file || file.modified === chat.panel.shownAt) return;
-    chat.panel.shownAt = file.modified;
-    void this.#show(chat, path);
+    const session = this.session;
+    const path = session.panel.shown;
+    if (!session.id || !path || session.panel.testing || session.panel.editor || session.panel.code) return;
+    const file = this.store.get(path, session.id);
+    if (!file || file.modified === session.panel.shownAt) return;
+    session.panel.shownAt = file.modified;
+    void this.#show(session, path);
   }
 
-  /** Delete a chat's file; the panel lets go of it if it showed it. @param {Chat} chat @param {string} path */
-  async #removeFile(chat, path) {
-    if (chat.chips.some((chip) => chip.path === path)) {
-      chat.chips = chat.chips.filter((chip) => chip.path !== path);
-      if (chat === this.chat) this.composer.setChips(chat.chips);
+  /** Delete a session's file; the panel lets go of it if it showed it. @param {Session} session @param {string} path */
+  async #removeFile(session, path) {
+    if (session.chips.some((chip) => chip.path === path)) {
+      session.chips = session.chips.filter((chip) => chip.path !== path);
+      if (session === this.session) this.composer.setChips(session.chips);
     }
-    if (chat.panel.shown === path) {
-      this.#setShown(chat, null, null);
-      chat.panel.host.replaceChildren(el("p", { class: "ui-hint" }, HINT));
+    if (session.panel.shown === path) {
+      this.#setShown(session, null, null);
+      session.panel.host.replaceChildren(el("p", { class: "ui-hint" }, HINT));
     }
-    await this.store.remove(path, chat.id);
+    await this.store.remove(path, session.id);
   }
 
-  /** @param {Chat} chat @param {string | null} path @param {HTMLIFrameElement | null} frame */
-  #setShown(chat, path, frame) {
-    // Something new to show opens the panel, unless the person closed it in this chat.
-    if (chat === this.chat && path && chat.side === undefined && !window.matchMedia(COVERS).matches) this.#openSide(true);
-    chat.panel.code = false;
-    chat.panel.editor = false;
-    const before = chat.panel.frame;
+  /** @param {Session} session @param {string | null} path @param {HTMLIFrameElement | null} frame */
+  #setShown(session, path, frame) {
+    // Something new to show opens the panel, unless the person closed it in this session.
+    if (session === this.session && path && session.side === undefined && !window.matchMedia(COVERS).matches) this.#openSide(true);
+    session.panel.code = false;
+    session.panel.editor = false;
+    const before = session.panel.frame;
     if (frame && before && before.isConnected) {
       // The app shown until now stays in view until the new one has drawn itself (then it goes, see #runApp).
       frame.classList.add("is-arriving");
@@ -2302,46 +2293,46 @@ class App {
     } else {
       before?.remove();
     }
-    chat.panel.frame = frame;
-    chat.panel.shown = path;
-    chat.panel.shownAt = path ? this.store.get(path, chat.id)?.modified ?? 0 : 0; // the version shown
-    chat.panel.errors = [];
-    if (chat === this.chat) this.#drawAppBar();
+    session.panel.frame = frame;
+    session.panel.shown = path;
+    session.panel.shownAt = path ? this.store.get(path, session.id)?.modified ?? 0 : 0; // the version shown
+    session.panel.errors = [];
+    if (session === this.session) this.#drawAppBar();
   }
 
-  /** Show a chat's file: an HTML or SVG file runs; text is shown as text, Markdown as Markdown. @param {Chat} chat @param {string} path */
-  async #show(chat, path) {
-    const file = this.store.get(path, chat.id);
+  /** Show a session's file: an HTML or SVG file runs; text is shown as text, Markdown as Markdown. @param {Session} session @param {string} path */
+  async #show(session, path) {
+    const file = this.store.get(path, session.id);
     if (!file) {
-      toast(`${path} is no longer in this chat.`);
+      toast(`${path} no longer exists.`);
       return;
     }
-    if (chat.panel.testing) {
-      toast("The agent is testing the app. Try again when the test is done.");
+    if (session.panel.testing) {
+      toast("The agent is testing the app.");
       return;
     }
     if (/\.(html?|svg)$/i.test(path)) {
       const html = new TextDecoder().decode(file.bytes);
-      if (this.#level(chat) < 3) { // a chat without apps: the page, cleaned
+      if (this.#level(session) < 3) { // a session without apps: the page, cleaned
         try {
-          await this.#showPage(chat, path, html);
+          await this.#showPage(session, path, html);
         } catch (error) {
           toast(`${path} could not be shown: ${error instanceof Error ? error.message : error}`, { error: true });
         }
         return;
       }
-      await this.#runApp(chat, path, html, "", undefined);
+      await this.#runApp(session, path, html, "", undefined);
       return;
     }
-    this.#setShown(chat, path, null);
+    this.#setShown(session, path, null);
     if (/\.pdf$/i.test(path) || file.type === "application/pdf") { // its pages as digpdf draws them, ten at a time
       const pages = el("div", { class: "ui-pdf" }, el("p", { class: "ui-hint ui-pdf-wait" }, "Drawing the pages…"));
-      chat.panel.host.replaceChildren(pages);
+      session.panel.host.replaceChildren(pages);
       const token = (this.shownToken = (this.shownToken ?? 0) + 1);
       const more = async (/** @type {number} */ from) => {
         for (let page = from; page < from + 10; page++) {
           const png = await this.sandbox.pdfImage(file.bytes, path, page, null).catch(() => null);
-          if (this.shownToken !== token || chat.panel.shown !== path) return; // something else is shown now
+          if (this.shownToken !== token || session.panel.shown !== path) return; // something else is shown now
           pages.querySelector(".ui-pdf-wait")?.replaceWith();
           if (!png) {
             if (page === 1) pages.append(el("p", { class: "ui-hint" }, `${path} could not be drawn.`));
@@ -2369,7 +2360,7 @@ class App {
       return;
     }
     const body = new TextDecoder().decode(file.bytes);
-    const host = chat.panel.host;
+    const host = session.panel.host;
     if (/\.md$/i.test(path)) {
       host.replaceChildren(el("div", { class: "viewer-markdown markdown prose" }, renderMarkdown(body)));
     } else if (isText(path)) {
@@ -2385,20 +2376,20 @@ class App {
   }
 
   /**
-   * A site's page as it shows once its scripts have run (read_url, at Full web): run in a hidden app frame with the
+   * A site's page as it shows once its scripts have run (read_url, at Unlimited): run in a hidden app frame with the
    * page's own address as its base, so what it loads comes from its site through the relay, and read when its requests
    * have gone quiet (or RENDER_MS after it was written). Nothing of it reaches the person: its links, downloads and
    * windows go nowhere.
-   * @param {Chat} chat @param {string} html @param {string} url @param {AbortSignal | undefined} signal
+   * @param {Session} session @param {string} html @param {string} url @param {AbortSignal | undefined} signal
    * @returns {Promise<{html: string, requests: number, failed: number} | null>} null: it could not be read
    */
-  #render(chat, html, url, signal) {
+  #render(session, html, url, signal) {
     const frame = /** @type {HTMLIFrameElement} */ (el("iframe", { class: "ui-render", title: "", "aria-hidden": "true", tabindex: "-1" }));
     frame.setAttribute("sandbox", "allow-scripts");
     frame.inert = true;
     const stopAll = new AbortController();
     /** @type {Rendering} */
-    const state = { chat, pending: 0, requests: 0, failed: 0, last: Date.now(),
+    const state = { session, pending: 0, requests: 0, failed: 0, last: Date.now(),
       signal: signal ? AbortSignal.any([signal, stopAll.signal]) : stopAll.signal };
     return new Promise((resolve) => {
       let over = false;
@@ -2455,25 +2446,25 @@ class App {
   }
 
   /**
-   * Run an HTML file in a fresh app frame in the chat's panel, and test it: what it logged and threw, what it tried
-   * to load, then the script (if any) and the page's visible text. A chat not shown runs its app out of sight.
-   * @param {Chat} chat @param {string} path @param {string} html @param {string} script
+   * Run an HTML file in a fresh app frame in the session's panel, and test it: what it logged and threw, what it tried
+   * to load, then the script (if any) and the page's visible text. A session not shown runs its app out of sight.
+   * @param {Session} session @param {string} path @param {string} html @param {string} script
    * @param {AbortSignal | undefined} signal
    * @param {{shot?: boolean}} [options] shot: a screenshot at the end, for the model
    * @returns {Promise<object>}
    */
-  #runApp(chat, path, html, script, signal, options = {}) {
+  #runApp(session, path, html, script, signal, options = {}) {
     const frame = /** @type {HTMLIFrameElement} */ (el("iframe", { class: "viewer-frame ui-frame", title: path }));
     frame.setAttribute("sandbox", "allow-scripts allow-forms");
-    this.#setShown(chat, path, frame);
+    this.#setShown(session, path, frame);
     /** @type {{path: string, title: string, loaded: boolean, errors: string[], console: string[], blocked: string[],
      *          result?: string, script_error?: string, text?: string, stopped?: boolean, failed?: string,
      *          layout?: object, problems?: string[], asserts?: number, shot?: string, shot_error?: string, web: string[],
      *          opened?: string[]}} */
     const report = { path, title: "", loaded: false, errors: [], console: [], blocked: [], web: [] };
-    chat.panel.webLog = signal ? report.web : null; // what the app asks of the web, while the agent tests it
-    chat.panel.testing = Boolean(signal); // a call of the agent (the person's own Run has no signal)
-    chat.panel.tested = Boolean(signal); // the app shows what a test left: it starts afresh when the turn ends
+    session.panel.webLog = signal ? report.web : null; // what the app asks of the web, while the agent tests it
+    session.panel.testing = Boolean(signal); // a call of the agent (the person's own Run has no signal)
+    session.panel.tested = Boolean(signal); // the app shows what a test left: it starts afresh when the turn ends
     if (signal) frame.classList.add("is-testing");
     if (signal) frame.dataset.agent = "1"; // the agent's: what it writes to localStorage is never kept
     return new Promise((resolve) => {
@@ -2489,14 +2480,14 @@ class App {
         clearTimeout(loadTimer);
         removeEventListener("message", heard);
         signal?.removeEventListener("abort", stopped);
-        if (signal) chat.panel.testing = false;
-        chat.panel.webLog = null;
+        if (signal) session.panel.testing = false;
+        session.panel.webLog = null;
         if (!report.web.length) delete /** @type {any} */ (report).web;
         frame.classList.remove("is-testing");
-        if (chat !== this.chat && chat.panel.frame === frame) {
+        if (session !== this.session && session.panel.frame === frame) {
           frame.remove();
-          chat.panel.frame = null;
-          chat.panel.resting = true;
+          session.panel.frame = null;
+          session.panel.resting = true;
         }
         resolve(report);
       };
@@ -2509,8 +2500,8 @@ class App {
       const drop = () => {
         arrive();
         frame.remove();
-        if (chat.panel.frame === frame) chat.panel.frame = null;
-        if (chat === this.chat) this.#drawAppBar();
+        if (session.panel.frame === frame) session.panel.frame = null;
+        if (session === this.session) this.#drawAppBar();
       };
       const test = () => {
         if (tested || over) return;
@@ -2533,8 +2524,8 @@ class App {
             this.leftFor = { url: location.origin + data.path, at: Date.now() };
             return;
           }
-          void this.netText.then((net) => frame.contentWindow?.postMessage({ html, net, web: webFor(chat.id),
-            storage: chat.id ? this.store.appStorage(chat.id, path) : {} }, "*"));
+          void this.netText.then((net) => frame.contentWindow?.postMessage({ html, net, web: webFor(session.id),
+            storage: session.id ? this.store.appStorage(session.id, path) : {} }, "*"));
           clearTimeout(loadTimer);
           loadTimer = setTimeout(() => {
             report.failed = `The app's scripts, modules and styles did not finish loading within ${PREPARE_MS / 1000} s.`;
@@ -2551,10 +2542,10 @@ class App {
           setTimeout(() => { // where it went is known a moment later (see the constructor)
             if (over) return;
             const url = this.leftFor && Date.now() - this.leftFor.at < 2000 ? this.leftFor.url : "";
-            const own = url && this.#isOwn(url) ? this.#appFile(chat, new URL(url)) : null;
+            const own = url && this.#isOwn(url) ? this.#appFile(session, new URL(url)) : null;
             report.failed = own ? `The app went to ${own.path} (location.href, location.assign or a form)`
               + (own.file ? ": for the user, the panel shows that file then. The test ended there: test that page with "
-                + "its own open_page." : ", which is not a chat file. The test ended there.")
+                + "its own open_page." : ", which is not a session file. The test ended there.")
               : `The app left its page${url ? ` for ${url}` : ""} (location.href, location.assign or a form). An app `
                 + "stays on its page here: for the user, an address elsewhere opens in a new tab (as a link or "
                 + "window.open does). The test ended there.";
@@ -2602,8 +2593,8 @@ class App {
       addEventListener("message", heard);
       signal?.addEventListener("abort", stopped, { once: true });
       frame.src = new URL(`../..${appAddress(path)}`, import.meta.url).href;
-      if (frame.classList.contains("is-arriving")) chat.panel.host.append(frame);
-      else chat.panel.host.replaceChildren(frame);
+      if (frame.classList.contains("is-arriving")) session.panel.host.append(frame);
+      else session.panel.host.replaceChildren(frame);
     });
   }
 }

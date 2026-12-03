@@ -9,7 +9,7 @@
  * (addControl: the model menu), Stop and Send.
  *
  * Files are attached with the paperclip, by pasting files (not text that comes with a picture of itself, as
- * spreadsheet cells do), or by dropping them on the chat (app.js). Each shows as a chip under the box while it is
+ * spreadsheet cells do), or by dropping them on the session (app.js). Each shows as a chip under the box while it is
  * read in; Send waits until every chip is ready or removed.
  *
  * @typedef {{key: string, name: string, size: number, state: "uploading" | "ready" | "failed", error?: string}} Chip
@@ -35,7 +35,7 @@ export class ComposerView {
     this.onRemoveChip = onRemoveChip;
     /** @type {Chip[]} */
     this.chips = [];
-    this.pending = false; // the draft's saved files are being matched with the chat's: Send waits
+    this.pending = false; // the draft's saved files are being matched with the session's: Send waits
     this.running = false;
     this.stopping = false;
     this.sending = false;
@@ -155,7 +155,7 @@ export class ComposerView {
     try {
       await this.onSend(message);
     } finally {
-      if (mine === this.sends) { // not a send from a chat that was left meanwhile (reset)
+      if (mine === this.sends) { // not a send from a session that was left meanwhile (reset)
         this.sending = false;
         this.#drawButton();
       }
@@ -170,14 +170,14 @@ export class ComposerView {
     if (this.input.value === message) this.setText("");
   }
 
-  /** A new chat was opened: whatever send was under way belongs to the old one. */
+  /** A new session was opened: whatever send was under way belongs to the old one. */
   reset() {
     this.sends++;
     this.sending = false;
     this.#drawButton();
   }
 
-  /** The draft's saved files are (or are no longer) being found again in the chat. @param {boolean} pending */
+  /** The draft's saved files are (or are no longer) being found again in the session. @param {boolean} pending */
   setPending(pending) {
     this.pending = pending;
     this.#drawButton();
@@ -197,7 +197,7 @@ export class ComposerView {
     const stop = this.running && !this.input.value.trim();
     const waiting = !stop && this.#waiting();
     const label = stop ? (this.stopping ? text.stopping : text.stop) : waiting ? text.sendWaits
-      : this.running ? "Add to the queue (sent when the agent is done)" : text.send;
+      : this.running ? "Add to queue" : text.send;
     this.button.replaceChildren(icon(stop ? "stop" : "send"));
     this.button.setAttribute("aria-label", label);
     this.button.title = label;

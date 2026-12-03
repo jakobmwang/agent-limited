@@ -8,7 +8,7 @@
  * - The PDF frame reads PDFs with digpdf for the code's pdf.html() (its HTML as digpdf gives it) and draws their
  *   pages for view_image; it gets each PDF's bytes from this page.
  *
- * The files a call can use are the chat's (a Drive, runtime/tools.js), by their paths. This page fetches the bytes
+ * The files a call can use are the session's (a Drive, runtime/tools.js), by their paths. This page fetches the bytes
  * a call reads, within budgets per call, saves what the code writes, so a write lands even when the call ends
  * just after, and records what the call did with files (FileActivity), for the call's card and the model.
  *
@@ -53,7 +53,7 @@ const GRACE_MS = 2_000;     // a frame asked to cancel or clean up gets this lon
 const MiB = 1024 * 1024;
 const MAX_READ_BYTES = 50 * MiB;  // fs.readFile takes a file whole up to this size (as large as an attachment)
 const MAX_PDF_BYTES = 50 * MiB;   // pdf.html (its HTML is capped separately, in the PDF frame)
-const MAX_CALL_BYTES = 100 * MiB; // chat files one call fetches in all, each file counted once
+const MAX_CALL_BYTES = 100 * MiB; // session files one call fetches in all, each file counted once
 const MAX_SQL_BYTES = 50 * MiB;   // of which handed to DuckDB
 const MAX_WRITES = 20;            // fs.writeFile calls in one call
 const MAX_WRITE_BYTES = 25 * MiB; // and their bytes together
@@ -75,7 +75,7 @@ const TEXT = /\.(csv|tsv|txt|json|md|html|xml|svg)$/i; // what fs.readFile gives
  * @typedef {{list: () => Promise<import("../core/protocol.js").FileEntry[]>,
  *            fetch: (path: string, maxBytes?: number) => Promise<ArrayBuffer>,
  *            write: (path: string, bytes: ArrayBuffer) => Promise<string>}} Drive
- *   The chat's files (runtime/tools.js). fetch refuses a file larger than maxBytes with a RangeError that says its
+ *   The session's files (runtime/tools.js). fetch refuses a file larger than maxBytes with a RangeError that says its
  *   size; write makes the file, or replaces the one at that path, and resolves to its path.
  * @typedef {import("../core/runjs.js").FileActivity} FileActivity
  * @typedef {(request: import("./net.js").NetRequest, signal?: AbortSignal) => Promise<import("./net.js").NetAnswer>} Net
@@ -85,7 +85,7 @@ const TEXT = /\.(csv|tsv|txt|json|md|html|xml|svg)$/i; // what fs.readFile gives
  *            fetched: number, sql: Map<string, Promise<ArrayBuffer>>,
  *            sqlBytes: number, sqlCharged: Map<string, number>, sqlTurn: Promise<unknown>, sent: Set<string>,
  *            registered: Set<string>, stale: boolean, writes: number, written: number}} Active
- *   files: what the call did with files; listed: the chat's paths, read once per call; cache: the bytes
+ *   files: what the call did with files; listed: the session's paths, read once per call; cache: the bytes
  *   fetched, by path (each counted once against fetched); sql: table bytes by the name a query gave; sqlCharged:
  *   what each file (by path) was
  *   charged against the SQL budget; sqlTurn: the query before (one at a time); sent: the names the database frame has;
@@ -337,14 +337,14 @@ export class Sandbox {
    * worker is ended at once and nothing is reported.
    * @param {string} code
    * @param {AbortSignal} [signal]
-   * @param {{drive?: Drive | null, files?: FileActivity, net?: Net | null}} [options] drive: the chat's files; files:
+   * @param {{drive?: Drive | null, files?: FileActivity, net?: Net | null}} [options] drive: the session's files; files:
    *   where to record what the call does with files and the web (the caller keeps it, so what was done before a Stop
    *   is known); net: the web, through the relay (none: fetch() fails)
    * @returns {Promise<RunOutcome>}
    */
   run(code, signal, { drive = null, files = emptyActivity(), net = null } = {}) {
     const turn = this.queue.then(() => {
-      signal?.throwIfAborted(); // stopped while it waited (another chat's call ran): it never starts
+      signal?.throwIfAborted(); // stopped while it waited (another session's call ran): it never starts
       // import("https://…") of the code loads through the relay: __import (frames/netshim.js, scan.js); an import
       // declaration, as at the top of a module, becomes such a call first
       const own = /** @type {(code: string) => string} */ (/** @type {any} */ (globalThis).__rewriteImports)(importCalls(code));
@@ -716,7 +716,7 @@ export class Sandbox {
   }
 
   /**
-   * The paths of the chat's files (those under a folder, if one is named); listed once per call.
+   * The paths of the session's files (those under a folder, if one is named); listed once per call.
    * @param {Active} active
    * @param {unknown} folder
    * @returns {Promise<string[]>}
@@ -870,7 +870,7 @@ export class Sandbox {
     };
     const timer = setTimeout(() => stop(new Error("PDF reader timed out.")),
       Math.max(0, this.deadlineMs - spentMs));
-    const leave = () => stop(new DOMException("The chat was closed.", "AbortError"));
+    const leave = () => stop(new DOMException("The session was closed.", "AbortError"));
     signal?.addEventListener("abort", leave, { once: true });
     const reader = async () => {
       usesReader = true;
@@ -1028,7 +1028,7 @@ export class Sandbox {
     const named = [...query.matchAll(/'([^']+\.(?:csv|tsv|xlsx))'/gi)].map((m) => m[1]);
     const wanted = [...new Set(files ?? named)];
     for (const name of wanted) {
-      pathOf(name); // a path of the chat's files
+      pathOf(name); // a path of the session's files
       if (!TABLE.test(name)) throw new Error(`${JSON.stringify(name)} is not a table file (CSV, TSV or Excel).`);
     }
     const needed = [...new Set([...wanted, ...active.registered])];

@@ -1,12 +1,12 @@
 // @ts-check
 /**
- * What the person allows the agent in every chat (Settings), kept in this browser (localStorage):
- *   others  the agent may read the person's other chats in this browser (the chats tool): off, unless they turn it on
+ * What the person allows the agent in every session (Settings), kept in this browser (localStorage):
+ *   others  the agent may read the person's other sessions in this browser (the sessions tool): off, unless they turn it on
  *
  * @typedef {"others"} Pref
  */
 
-const KEYS = { others: "read-chats" };
+const KEYS = { others: "read-sessions" };
 /** @type {Set<() => void>} */
 const listeners = new Set();
 

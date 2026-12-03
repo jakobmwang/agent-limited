@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Checking a tool call before it runs: the tool must be one this chat offers, and its arguments must be JSON that
+ * Checking a tool call before it runs: the tool must be one this session offers, and its arguments must be JSON that
  * fits the tool's schema (the subset tools.json uses: type, properties, required, additionalProperties). A call
  * that does not fit never runs; the model gets the reason instead, and can fix its call. No DOM and no network.
  *
@@ -10,14 +10,14 @@
  */
 
 /**
- * @param {ToolOffer[]} offered the tools this chat offers
+ * @param {ToolOffer[]} offered the tools this session offers
  * @param {string} name
  * @param {string} argumentsJson as the model wrote them
  * @returns {{input: Record<string, unknown>, problem: null} | {input: null, problem: string}}
  */
 export function checkCall(offered, name, argumentsJson) {
   const tool = offered.find((offer) => offer.function.name === name);
-  if (!tool) return { input: null, problem: `There is no tool named ${JSON.stringify(name)} in this chat.` };
+  if (!tool) return { input: null, problem: `There is no tool named ${JSON.stringify(name)} in this session.` };
   let value;
   try {
     value = JSON.parse(argumentsJson || "{}", (_key, item) => {

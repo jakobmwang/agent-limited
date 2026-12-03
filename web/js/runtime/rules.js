@@ -1,14 +1,14 @@
 // @ts-check
 /**
- * What a chat's agent may do: the person's choice for each chat, kept with the chat (runtime/store.js) and held here
- * for the chats the page has open, where the web (net.js), the tools and the frame (tools.js) read it.
+ * What a session's agent may do: the person's choice for each session, kept with the session (runtime/store.js) and held here
+ * for the sessions the page has open, where the web (net.js), the tools and the frame (tools.js) read it.
  *
- *   level   1 Offline: no web; HTML files are shown as pages (core/report.js)
- *           2 Limited web: the web through the relay, only to the chat's sites; HTML files are pages
- *           3 Full web: the web through the relay, and HTML files run as apps with scripts
- *   sites   the sites the agent may reach at level 2: those the person wrote in the chat's messages (added as they
+ *   level   1 Isolated: no web; HTML files are shown as pages (core/report.js)
+ *           2 Limited: the web through the relay, only to the session's sites; HTML files are pages
+ *           3 Unlimited: the web through the relay, and HTML files run as apps with scripts
+ *   sites   the sites the agent may reach at level 2: those the person wrote in the session's messages (added as they
  *           send them), and those they added by hand; "example.org" also covers www.example.org and the rest under it
- * (Reading other chats is the person's choice for every chat: runtime/prefs.js.)
+ * (Reading other sessions is the person's choice for every session: runtime/prefs.js.)
  *
  * @typedef {{level: 1 | 2 | 3, sites: string[]}} Rules
  */
@@ -18,23 +18,23 @@ export const DEFAULT_RULES = Object.freeze({ level: 2, sites: [] });
 
 /** @type {Map<string, Rules>} */
 const rules = new Map();
-/** @type {Set<(chat: string, now: Rules, before: Rules) => void>} */
+/** @type {Set<(session: string, now: Rules, before: Rules) => void>} */
 const listeners = new Set();
 
-/** A chat's rules (the defaults for one the page has not set). @param {string | null | undefined} chat @returns {Rules} */
-export function rulesOf(chat) {
-  return (chat && rules.get(chat)) || DEFAULT_RULES;
+/** A session's rules (the defaults for one the page has not set). @param {string | null | undefined} session @returns {Rules} */
+export function rulesOf(session) {
+  return (session && rules.get(session)) || DEFAULT_RULES;
 }
 
-/** Set (part of) a chat's rules. @param {string} chat @param {Partial<Rules>} change */
-export function setRules(chat, change) {
-  const before = rulesOf(chat);
+/** Set (part of) a session's rules. @param {string} session @param {Partial<Rules>} change */
+export function setRules(session, change) {
+  const before = rulesOf(session);
   const now = { ...before, ...change };
-  rules.set(chat, now);
-  for (const listener of listeners) listener(chat, now, before);
+  rules.set(session, now);
+  for (const listener of listeners) listener(session, now, before);
 }
 
-/** Be told when a chat's rules change (the web stops what a closed chat has under way). @param {(chat: string, now: Rules, before: Rules) => void} listener */
+/** Be told when a session's rules change (the web stops what a closed session has under way). @param {(session: string, now: Rules, before: Rules) => void} listener */
 export function onRules(listener) {
   listeners.add(listener);
 }

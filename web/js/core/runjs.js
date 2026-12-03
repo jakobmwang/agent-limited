@@ -1,7 +1,7 @@
 // @ts-check
 /**
- * What a run_js call leaves in the chat: one tool_result whose text is a small, versioned JSON object, so the
- * model reads it and the chat can draw it again after a reload. It always fits the server's limit on a tool
+ * What a run_js call leaves in the session: one tool_result whose text is a small, versioned JSON object, so the
+ * model reads it and the session can draw it again after a reload. It always fits the server's limit on a tool
  * result: an SVG that does not fit is left out whole (never cut in the middle), then the longest text is cut
  * until the rest fits, and a note says what was cut.
  *
@@ -9,7 +9,7 @@
  *    "value": "...", "console": "...", "svg": "<svg ...>",
  *    "files": {"read": ["a.csv"], "written": ["b.html"], "web": ["GET https://example.org/data.json 200"]}}
  *
- * `files` is what the call did with the chat's files, by path: the person sees it on the call's card, and the model
+ * `files` is what the call did with the session's files, by path: the person sees it on the call's card, and the model
  * reads it.
  */
 

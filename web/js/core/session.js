@@ -1,13 +1,13 @@
 // @ts-check
 /**
- * What one open chat looks like: built from its saved turns, then changed in place while this browser writes the
+ * What one open session looks like: built from its saved turns, then changed in place while this browser writes the
  * next turn (the reply streaming in, the tools running). No DOM and no network: the views draw this, the session
  * (runtime/session.js) feeds it.
  *
  * Streaming pieces arrive many times a second, so applyEvent changes the state in place and says whether
  * anything visible changed; the views redraw on the next animation frame.
  *
- * @typedef {import("./protocol.js").Chat} Chat
+ * @typedef {import("./protocol.js").Session} Session
  * @typedef {import("./protocol.js").Turn} Turn
  * @typedef {import("./protocol.js").Item} Item
  * @typedef {import("./openai.js").ModelEvent} ModelEvent
@@ -26,16 +26,16 @@
  * @typedef {{kind: "failed" | "interrupted" | "stopped" | "unfinished", code: string, message: string,
  *            retryable: boolean, answer?: string}} Outcome
  * @typedef {{
- *   chat: Chat,
+ *   session: Session,
  *   items: Item[],
  *   length: number,
  *   messages: Message[],
  *   unsaved: Message[],
  *   run: {live: AssistantMessage} | null,
  *   outcome: Outcome | null,
- * }} ChatState
+ * }} SessionState
  *   items: every saved item, turn after turn; length: the saved transcript's length (the next save names it);
- *   unsaved: turns written here that could not be saved (the chat changed elsewhere), shown after the chat;
+ *   unsaved: turns written here that could not be saved (the session changed elsewhere), shown after the session;
  *   run: the model step being written
  */
 
@@ -47,19 +47,19 @@ export const STOPPED_EARLY = Object.freeze({ kind: "stopped", code: "cancelled",
 export const TOOLS_STOPPED = Object.freeze({ kind: "stopped", code: "tools", message: "", retryable: true });
 
 /**
- * @param {Chat} chat
+ * @param {Session} session
  * @param {Turn[]} turns
  * @param {number} length the transcript's length these turns came to
- * @returns {ChatState}
+ * @returns {SessionState}
  */
-export function fromTranscript(chat, turns, length) {
+export function fromTranscript(session, turns, length) {
   const items = turns.flatMap((turn) => turn.items);
-  return { chat: { ...chat }, items, length, messages: messagesOf(items), unsaved: [], run: null,
+  return { session: { ...session }, items, length, messages: messagesOf(items), unsaved: [], run: null,
     outcome: outcomeOf(turns.at(-1)) };
 }
 
 /**
- * How the last saved turn ended, if not with an answer: what the chat then says, and offers.
+ * How the last saved turn ended, if not with an answer: what the session then says, and offers.
  * @param {Turn | undefined} turn
  * @returns {Outcome | null}
  */
@@ -119,7 +119,7 @@ function assistantMessage(item, calls = new Map()) {
   return { kind: "assistant", id: item.id, text: item.text, thinking: item.thinking || "", tools, status: item.status };
 }
 
-/** The model begins a step: its reply is drawn as it streams. @param {ChatState} state */
+/** The model begins a step: its reply is drawn as it streams. @param {SessionState} state */
 export function startStep(state) {
   state.run = { live: { kind: "assistant", id: "", text: "", thinking: "", tools: [], status: "writing" } };
   state.outcome = null;
@@ -127,7 +127,7 @@ export function startStep(state) {
 
 /**
  * Apply one event of the step being written. Returns true if anything visible changed.
- * @param {ChatState} state
+ * @param {SessionState} state
  * @param {ModelEvent} event
  * @returns {boolean}
  */
@@ -161,7 +161,7 @@ export function applyEvent(state, event) {
 /**
  * The step is over: its reply becomes a message, its tool calls with what they were given. A step stopped before
  * it wrote anything leaves no message.
- * @param {ChatState} state
+ * @param {SessionState} state
  * @param {import("./protocol.js").AssistantItem} item
  */
 export function endStep(state, item) {
@@ -171,7 +171,7 @@ export function endStep(state, item) {
 
 /**
  * A step that failed: nothing of it is kept, and the outcome says what happened.
- * @param {ChatState} state
+ * @param {SessionState} state
  * @param {{code: string, message: string, retryable: boolean, answer?: string}} error
  */
 export function failStep(state, error) {
@@ -182,7 +182,7 @@ export function failStep(state, error) {
 
 /**
  * The user's message, shown at once.
- * @param {ChatState} state
+ * @param {SessionState} state
  * @param {string} id
  * @param {string} text
  * @param {import("./protocol.js").AttachedFile[]} [files] what it attaches
@@ -195,7 +195,7 @@ export function addMessage(state, id, text, files = [], images = []) {
 
 /**
  * The calls of the last reply that have no result yet.
- * @param {ChatState} state
+ * @param {SessionState} state
  * @returns {{call_id: string, name: string, input: Record<string, unknown>}[]}
  */
 export function pendingCalls(state) {
@@ -207,7 +207,7 @@ export function pendingCalls(state) {
 
 /**
  * Show where this browser is with running a call: queued, running, or finished with its result.
- * @param {ChatState} state
+ * @param {SessionState} state
  * @param {string} callId
  * @param {"queued" | "running" | "done"} phase
  * @param {{content: string, is_error?: boolean, images?: import("./protocol.js").ImageRef[]}} [result]
@@ -230,9 +230,9 @@ export function showToolPhase(state, callId, phase, result) {
 }
 
 /**
- * Stop pressed while tools ran: every call of the step without a result is shown stopped, and the chat offers
+ * Stop pressed while tools ran: every call of the step without a result is shown stopped, and the session offers
  * Continue, which runs them.
- * @param {ChatState} state
+ * @param {SessionState} state
  */
 export function stopTools(state) {
   const last = state.messages.findLast((message) => message.kind === "assistant");

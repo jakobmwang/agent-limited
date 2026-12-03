@@ -5,21 +5,21 @@ export const text = Object.freeze({
   appName: document.documentElement.dataset.name ?? "",
 
   // The rail
-  chats: "Chats",
-  newChat: "New",
-  noChats: "Your chats will appear here.",
+  sessions: "Sessions",
+  newSession: "New session",
+  noSessions: "No sessions yet",
   periodToday: "Today",
   periodYesterday: "Yesterday",
   periodWeek: "Previous 7 days",
   periodOlder: "Older",
-  untitled: "New chat",
-  chatActions: "Chat actions",
+  untitled: "New session",
+  sessionActions: "Session actions",
   rename: "Rename",
-  renameLabel: "New name for the chat",
+  renameLabel: "New name for the session",
   delete: "Delete",
   cancel: "Cancel",
 
-  // The chat
+  // The session
   emptyTitle: "Ready?",
   jumpToLatest: "Jump to latest",
   copyAnswer: "Copy answer",
@@ -36,7 +36,7 @@ export const text = Object.freeze({
   thinkingNow: "Thinking…",
   /** What a tool is called on its card. @type {Record<string, string>} */
   toolNames: { run_js: "JavaScript", read_file: "read_file", write_file: "write_file", edit_file: "edit_file", run_app: "run_app",
-    view_image: "view_image", fetch_url: "fetch_url", read_url: "read_url", open_page: "open_page", chats: "chats" },
+    view_image: "view_image", fetch_url: "fetch_url", read_url: "read_url", open_page: "open_page", sessions: "sessions" },
   /** @param {string} name */
   toolWriting: (name) => `Writing ${name}…`,
   /** @param {string} name */
@@ -92,7 +92,7 @@ export const text = Object.freeze({
   fetchNothing: "(no text)",
   fetchSentOn: "Redirect destination",
   fetchStyles: "Stylesheets fetched with it",
-  fetchStylesMissed: "Stylesheets that could not be fetched (text they hide may be in what was read)",
+  fetchStylesMissed: "Stylesheets not fetched",
 
   // Files
   attachFiles: "Attach files",
@@ -110,11 +110,11 @@ export const text = Object.freeze({
   notSaved: "Not saved",
   /** @param {string} code */
   failed: (code) => ({
-    bad_response: "The model sent a reply that could not be read.",
-    internal: "Something went wrong on the server.",
-    not_found: "This chat no longer exists.",
-    unknown_files: "A file attached to the message is no longer in this chat. Remove it and send again.",
-    max_tokens: "The answer reached the most the model may write at once. Continue lets it go on.",
-    refusal: "The model's service stopped the answer.",
+    bad_response: "Unreadable reply from the model.",
+    internal: "Server error.",
+    not_found: "This session no longer exists.",
+    unknown_files: "An attached file no longer exists. Remove it and send again.",
+    max_tokens: "Output limit reached.",
+    refusal: "Stopped by the model's API.",
   })[code] || "Something went wrong.",
 });
