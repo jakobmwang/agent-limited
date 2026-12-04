@@ -13,10 +13,13 @@
  *   src: where it came from in the session's files ("plan.pdf#page=2&box=…", "photo.jpg")
  * @typedef {{id: string, type: "user", text: string, files?: AttachedFile[], images?: ImageRef[]}} UserItem
  * @typedef {{id: string, type: "assistant", model_id: string, text: string, thinking: string,
- *            tool_calls: ToolCall[], status: "complete" | "cancelled", api_items?: object[]}} AssistantItem
+ *            tool_calls: ToolCall[], status: "complete" | "cancelled", api_items?: object[], stats?: Stats}} AssistantItem
  *   api_items: what a model on the Responses API sends to have back (its encrypted thinking; core/responses.js)
+ * @typedef {{at: number, ms: number, first_ms?: number, input_tokens?: number, output_tokens?: number}} Stats
+ *   a step's or a tool call's: when it began (ms since 1970), how long it took, until the model's first output, and
+ *   the tokens the API counted (as it reported them); kept for the session's export, never sent
  * @typedef {{id: string, type: "tool_result", call_id: string, content: string, is_error: boolean,
- *            display?: unknown, images?: ImageRef[]}} ToolResultItem
+ *            display?: unknown, images?: ImageRef[], stats?: Stats}} ToolResultItem
  *   content: what the model gets; display: what the call's card shows, if more than that; images: what the call
  *   showed the model (view_image)
  * @typedef {{id: string, type: "compaction", summary: string, tokens_before?: number, auto?: boolean,

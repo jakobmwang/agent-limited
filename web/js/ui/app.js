@@ -12,6 +12,7 @@ import { addMessage, applyEvent, endStep, failStep, messagesOf, pendingCalls, sh
 import { CHARS_PER_TOKEN, estimate, tokensText } from "../core/context.js";
 import { runTools, runTurn } from "../core/loop.js";
 import { buildRequest } from "../core/openai.js";
+import { toResponses } from "../core/responses.js";
 import { focusLimit, summarize } from "../runtime/compact.js";
 import { allow, allowed, onAllowed } from "../runtime/prefs.js";
 import { COMPACT_AT, activeConnection, chooseEffort, connectShared, connections, effortBody, effortName, effortOf, keyOf, modelKey,
@@ -166,10 +167,20 @@ function samePath(a, b) {
 
 /** What each level lets a session's agent do (the person chooses it for each session; a new session is at 2). */
 const LEVELS = /** @type {const} */ ([
-  { level: 1, name: "Isolated", says: "No web. No apps." },
-  { level: 2, name: "Limited", says: "Allowed sites only. No apps." },
-  { level: 3, name: "Unlimited", says: "Any site. Apps." },
+  { level: 1, name: "Isolated", says: "No web access. Static only." },
+  { level: 2, name: "Limited", says: "Allowed sites only. Static only." },
+  { level: 3, name: "Unlimited", says: "Full web access. Apps and scripts allowed." },
 ]);
+
+/** A file saved on the person's computer, as a download is. @param {string} name @param {Blob} blob */
+function save(name, blob) {
+  const url = URL.createObjectURL(blob);
+  const link = el("a", { href: url, download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /** What a model is, in a line: its model name, where it is, its context, what it can. @param {import("../runtime/connection.js").Connection} c */
 function modelNote(c) {
@@ -332,6 +343,7 @@ class App {
         await this.store.rename(id, title);
         return true;
       },
+      onExport: (session, kind) => void this.#export(session, kind),
       onDelete: (session) => askDialog(document.body, { title: `Delete "${session.title}"?`, confirm: "Delete", danger: true,
         body: "Its files are deleted too.",
         onConfirm: async () => {
@@ -394,9 +406,9 @@ class App {
       if (document.visibilityState !== "visible" || !this.session.id) return;
       void this.store.refresh(this.session.id).then(() => this.#drawModel());
     });
-    // the installation's models as models.json says them now (their effort values)
-    void offered().then((list) => {
-      if (refreshShared(list).length) this.#changedModel();
+    // the installation's models as models.json says them now (it may have changed since they were connected)
+    void offered().then(async (list) => {
+      if ((await refreshShared(list)).length) this.#changedModel();
     });
     // What the session's agent may do (its level): beside the model, for this session only.
     this.levelPanel = el("div", { class: "ui-context-panel ui-level-panel", id: "ui-level", popover: "auto" });
@@ -1580,6 +1592,7 @@ class App {
   /** The model of the session shown, or its settings, changed: its menus. */
   #changedModel() {
     this.#drawModel();
+    this.#drawContext();
     if (this.modelPanel.matches(":popover-open")) this.#fillModels();
   }
 
@@ -1826,12 +1839,7 @@ class App {
       session.panel.webLog?.push(`downloaded ${file} (${size(bytes.byteLength)}; not saved during a test, for the user it is)`);
       return;
     }
-    const url = URL.createObjectURL(new Blob([bytes], { type: String(mime || "application/octet-stream") }));
-    const link = el("a", { href: url, download: file });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    save(file, new Blob([bytes], { type: String(mime || "application/octet-stream") }));
   }
 
   /** An app opens an address (a link, window.open): see #appGoes. @param {MessageEvent} event @param {string} url */
@@ -2227,12 +2235,28 @@ class App {
   #download(path) {
     const file = this.store.get(path);
     if (!file) return;
-    const url = URL.createObjectURL(new Blob([file.bytes], { type: file.type || "application/octet-stream" }));
-    const link = el("a", { href: url, download: path.split("/").pop() || "file" });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    save(path.split("/").pop() || "file", new Blob([file.bytes], { type: file.type || "application/octet-stream" }));
+  }
+
+  /**
+   * A session as a JSON file, saved on the person's computer. "input": the request of its next step as the model's API
+   * gets it (its key aside). "session": what the session keeps: its settings, its model, every item (each step's and
+   * tool call's times and tokens in stats), and its files' names and sizes.
+   * @param {{id: string, title: string}} meta @param {"input" | "session"} kind
+   */
+  async #export(meta, kind) {
+    // as kept now (another tab may have taken a turn since), or as it is while a turn runs here
+    await this.store.refresh(meta.id);
+    const held = this.open.get(meta.id) ?? (this.session.id === meta.id ? this.session : null);
+    const items = held?.controller ? held.progress ?? held.state.items : await this.store.transcript(meta.id);
+    const c = this.#modelOfId(meta.id);
+    const request = this.#request(meta.id, items);
+    const out = kind === "input" ? (c.api === "responses" ? toResponses(request) : request) : {
+      exported_at: new Date().toISOString(), session: this.store.sessions.get(meta.id) ?? meta,
+      model: { name: c.name, model: c.model, context: c.context, vision: c.vision, api: c.api ?? "chat", effort: effortOf(c)?.value ?? "" },
+      items, files: (await this.store.keptFiles(meta.id)).map(({ bytes: _, ...file }) => file) };
+    const name = `${meta.title.replace(/[\\/:*?"<>|]+/g, "_").trim().slice(0, 80) || "session"}.${kind === "input" ? "model-input" : "session"}.json`;
+    save(name, new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }));
   }
 
   /** The bar above the app: what the session shown shows, and its app's errors. */

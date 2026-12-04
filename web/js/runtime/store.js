@@ -161,7 +161,11 @@ export class Store {
   /** Another session's files, as kept (read by the agent, which may read other sessions). @param {string} id @returns {Promise<StoredFile[]>} */
   async filesOf(id) {
     const loaded = this.cache.get(id);
-    if (loaded) return [...loaded.values()];
+    return loaded ? [...loaded.values()] : this.keptFiles(id);
+  }
+
+  /** A session's files as the database keeps them now (another tab may have changed them). @param {string} id @returns {Promise<StoredFile[]>} */
+  async keptFiles(id) {
     const files = await done(this.db.transaction("files").objectStore("files").index("session").getAll(id));
     return files.map(({ session: _, ...file }) => file);
   }

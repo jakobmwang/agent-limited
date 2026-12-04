@@ -19,12 +19,14 @@ const PERIOD_NAMES = { today: text.periodToday, yesterday: text.periodYesterday,
 export class RailView {
   /**
    * @param {{onOpen: (sessionId: string | null) => void, onRename: (sessionId: string, title: string) => Promise<boolean>,
-   *          onDelete: (session: Session) => void, menus: Menus}} options
+   *          onDelete: (session: Session) => void, onExport: (session: Session, kind: "input" | "session") => void,
+   *          menus: Menus}} options
    */
-  constructor({ onOpen, onRename, onDelete, menus }) {
+  constructor({ onOpen, onRename, onDelete, onExport, menus }) {
     this.onOpen = onOpen;
     this.onRename = onRename;
     this.onDelete = onDelete;
+    this.onExport = onExport;
     /** @type {Session[]} */
     this.sessions = [];
     /** @type {string | null} */
@@ -129,6 +131,8 @@ export class RailView {
         this.renaming = session.id;
         this.#draw();
       }],
+      [text.exportSession, () => this.onExport(session, "session")],
+      [text.exportInput, () => this.onExport(session, "input")],
       [text.delete, () => this.onDelete(session)],
     ]);
     this.menus.wire(button, actions);

@@ -76,10 +76,15 @@ export async function runTurn({ history, start, step, tools, offered, modelId, n
     const model = modelId();
     const offer = offered();
     const partial = { text: "", thinking: "" };
+    // when the step began, and how long until the model's first word, thought or call and until its end (ms)
+    const at = Date.now();
+    let first = 0;
+    const timing = () => ({ at, ...(first ? { first_ms: first - at } : {}), ms: Date.now() - at });
     /** @type {StepResult} */
     let result;
     try {
       result = await step([...history, ...items], signal, (event) => {
+        if (!first && /delta|start/.test(event.type)) first = Date.now();
         if (event.type === "text_delta") partial.text += event.text;
         if (event.type === "thinking_delta") partial.thinking += event.text;
         onEvent(event);
@@ -88,7 +93,7 @@ export async function runTurn({ history, start, step, tools, offered, modelId, n
       if (signal?.aborted) {
         /** @type {AssistantItem} */
         const stopped = { id: newId(), type: "assistant", model_id: model, text: partial.text, thinking: partial.thinking,
-          tool_calls: [], status: "cancelled" };
+          tool_calls: [], status: "cancelled", stats: timing() };
         onStepEnd(stopped);
         if (stopped.text || stopped.thinking) items.push(stopped);
         return { status: "stopped", items, usage, error: null };
@@ -98,7 +103,7 @@ export async function runTurn({ history, start, step, tools, offered, modelId, n
       if (partial.text || partial.thinking) {
         /** @type {AssistantItem} */
         const cut = { id: newId(), type: "assistant", model_id: model, text: partial.text, thinking: partial.thinking,
-          tool_calls: [], status: "cancelled" };
+          tool_calls: [], status: "cancelled", stats: timing() };
         onStepEnd(cut);
         items.push(cut);
       }
@@ -112,7 +117,8 @@ export async function runTurn({ history, start, step, tools, offered, modelId, n
     }
     /** @type {AssistantItem} */
     const reply = { id: newId(), type: "assistant", model_id: model, text: result.text, thinking: result.thinking,
-      tool_calls: [], status: "complete", ...(result.api_items?.length ? { api_items: result.api_items } : {}) };
+      tool_calls: [], status: "complete", ...(result.api_items?.length ? { api_items: result.api_items } : {}),
+      stats: { ...timing(), ...(result.usage ? { input_tokens: result.usage.input_tokens, output_tokens: result.usage.output_tokens } : {}) } };
     const cut = result.finish === "max_tokens" ? CUT_OFF : result.finish === "refusal" ? REFUSED : null;
     /** @type {Call[]} */
     const calls = [];
@@ -175,15 +181,16 @@ async function runTool(tools, call, signal, newId) {
   const run = tools.get(call.name);
   const base = { id: newId(), type: /** @type {const} */ ("tool_result"), call_id: call.call_id };
   if (!run) return { ...base, content: `The tool ${call.name} is not available here.`, is_error: true };
+  const at = Date.now();
   try {
     const result = await run(call, signal);
     return { ...base, content: result.content, is_error: Boolean(result.is_error),
       ...(result.display !== undefined ? { display: result.display } : {}),
-      ...(result.images?.length ? { images: result.images } : {}) };
+      ...(result.images?.length ? { images: result.images } : {}), stats: { at, ms: Date.now() - at } };
   } catch (error) {
     if (signal?.aborted) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    return { ...base, content: `The tool failed: ${message}`, is_error: true };
+    return { ...base, content: `The tool failed: ${message}`, is_error: true, stats: { at, ms: Date.now() - at } };
   }
 }
 

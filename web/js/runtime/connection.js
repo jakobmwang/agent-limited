@@ -15,7 +15,8 @@
  * @typedef {{id: string, name: string, url: string, model: string, keyed?: boolean, key?: string, vision: boolean,
  *            context: number, contextSet?: boolean, reasoningField: string | null, extra: object, preset?: string,
  *            effortSpec?: EffortSpec | null, effortChoice?: string, api?: "responses"}} Connection
- *   contextSet: the context window is the person's (typed) or models.json's, not the API's list's or DEFAULT_CONTEXT;
+ *   contextSet: the context window is the person's (typed) or models.json's, not the API's list's or DEFAULT_CONTEXT
+ *   (false: a shared model's, still to be looked up in the API's list);
  *   keyed: its API wants a key (asked for when this page does not have it); key: only on the way in (saveConnection),
  *   never kept; preset: a model the installation shares with everyone (its address and key are the server's);
  *   effortSpec: how its thinking is set (null: it is not, and there is no effort menu); effortChoice: the level chosen
@@ -171,16 +172,16 @@ async function call(url, key, preset = "") {
 
 /**
  * The models an API lists (GET <address>/models), each with its context window where the list gives it; or, when
- * there is no list, the answer that came instead, as it came (core/openai.js apiError).
+ * there is no list, the answer that came instead, as it came (core/openai.js apiError); reached false: no answer came.
  * @param {string} url @param {string} key @param {string} [preset]
- * @returns {Promise<{models: {id: string, context: number | null}[]} | {problem: {message: string, answer: string}}>}
+ * @returns {Promise<{models: {id: string, context: number | null}[]} | {problem: {message: string, answer: string, reached?: false}}>}
  */
 export async function listModels(url, key, preset = "") {
   let got;
   try {
     got = await call(url, key, preset);
   } catch (error) {
-    return { problem: { message: `Could not reach the server (${error instanceof Error ? error.message : error}).`, answer: "" } };
+    return { problem: { message: `Could not reach the server (${error instanceof Error ? error.message : error}).`, answer: "", reached: false } };
   }
   const { status, statusText, json, text, relay } = got;
   const data = Array.isArray(json?.data) ? json.data : Array.isArray(json?.models) ? json.models : null;
@@ -253,19 +254,38 @@ export function updateConnection(id, changes) {
 }
 
 /**
- * The installation's models as models.json says them now (its effort or API may have changed since one was connected).
- * @param {Preset[]} list @returns {Connection[]} the connections changed
+ * The installation's models as models.json says them now (it may have changed since one was connected): its name,
+ * model, context window and vision where models.json gives them, its effort and its API. Another model with no context
+ * window in models.json takes the API's list's, else DEFAULT_CONTEXT (as connectShared).
+ * @param {Preset[]} list @returns {Promise<Connection[]>} the connections changed
  */
-export function refreshShared(list) {
+export async function refreshShared(list) {
   const changed = [];
+  const lookups = [];
   for (const c of connections()) {
     if (!c.preset) continue;
     const one = list.find((p) => p.id === c.preset);
-    const now = { effortSpec: one?.effort ?? null, api: one?.api };
-    if (JSON.stringify(now) === JSON.stringify({ effortSpec: c.effortSpec ?? null, api: c.api })) continue;
+    const model = one?.model || c.model;
+    // another model is used at once; its context window when the API's list has answered (again after a reload)
+    if (one && !one.context && (model !== c.model || c.contextSet === false)) {
+      lookups.push(listModels(one.url, "", one.id).then((listed) => {
+        if ("problem" in listed && listed.problem.reached === false) return; // no answer (a reload): at the next load
+        const saved = connections().find((x) => x.id === c.id);
+        if (saved?.model !== model || saved.contextSet !== false) return; // changed or settled meanwhile (another tab)
+        const context = ("models" in listed ? listed.models.find((m) => m.id === model)?.context : null) ?? DEFAULT_CONTEXT;
+        updateConnection(c.id, { context, contextSet: undefined });
+        changed.push({ ...saved, context });
+      }));
+    }
+    const now = { effortSpec: one?.effort ?? null, api: one?.api,
+      ...(one ? { name: one.name, vision: one.vision ?? true, model } : {}),
+      ...(one?.context ? { context: one.context, contextSet: true } : model !== c.model ? { contextSet: false } : {}) };
+    const before = Object.fromEntries(Object.keys(now).map((k) => [k, k === "effortSpec" ? c.effortSpec ?? null : c[k]]));
+    if (JSON.stringify(now) === JSON.stringify(before)) continue;
     updateConnection(c.id, now);
     changed.push({ ...c, ...now });
   }
+  await Promise.all(lookups);
   return changed;
 }
 

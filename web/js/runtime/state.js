@@ -1,16 +1,16 @@
 // @ts-check
 /**
  * What the agent is told about the session it works in. The instructions (the system prompt) are the same text in every
- * session and at every step: what can change (the session's level and sites, the credentials, whether it may read the
- * other sessions, the files the user adds, changes or deletes) is told in short messages
+ * session and at every step: what can change (the date, the session's level and sites, the credentials, whether it may
+ * read the other sessions, the files the user adds, changes or deletes) is told in short messages
  * (note items: "[Environment] Level: Unlimited."), at the start of a session, after a compaction, and when the user
  * changes something. What the agent did itself (a file it wrote) is not told back to it.
  *
  * The state last told is kept with the session (SessionMeta.told), so a reload does not tell it again.
  *
- * @typedef {{level: 1 | 2 | 3, sites: string[], credentials: string[], others: boolean,
+ * @typedef {{date: string, level: 1 | 2 | 3, sites: string[], credentials: string[], others: boolean,
  *            files: Record<string, number>}} Told
- *   files: each file's path and when it was last changed
+ *   date: today in the browser's time zone ("Friday, 4 December 2026"); files: each file's path and when it was last changed
  */
 
 import { credentialSites } from "./net.js";
@@ -27,7 +27,7 @@ export const LEVEL_NAMES = /** @type {Record<1 | 2 | 3, string>} */ ({ 1: "Isola
 /** What each level allows, in a few words, after its name. */
 const LEVEL_MEANS = /** @type {Record<1 | 2 | 3, string>} */ ({
   1: "no web; HTML files are plain reports: no scripts, styles or forms",
-  2: "only the allowed sites; HTML files are plain reports: no scripts, styles or forms",
+  2: "the allowed sites; for another, the user is asked to allow it; HTML files are plain reports: no scripts, styles or forms",
   3: "any public site; HTML files and web pages run their scripts",
 });
 
@@ -41,6 +41,7 @@ const READABLE = /** @type {Record<1 | 2 | 3, string>} */ ({ 1: "all sessions", 
 export function stateOf(store, session) {
   const rules = rulesOf(session);
   return {
+    date: new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }),
     level: rules.level,
     sites: [...new Set([...rules.sites, ...credentialSites()])].sort(),
     credentials: credentials().map((c) => `{{${c.name}}} for ${c.hosts.join(", ")}`).sort(),
@@ -63,10 +64,11 @@ export function told(before, now, store, session) {
   const all = !before;
   const label = before ? changes(before, now) : [`Settings: ${LEVEL_NAMES[now.level]}${count(Object.keys(now.files).length, "file")}`];
   const changed = (/** @type {keyof Told} */ key) => all || flat(before[key]) !== flat(now[key]);
+  if (changed("date")) lines.push(`Date: ${now.date}.`);
   if (changed("level")) lines.push(`Level: ${LEVEL_NAMES[now.level]} (${LEVEL_MEANS[now.level]}).`);
   if (now.level === 2 && (changed("level") || changed("sites"))) {
     const added = before && before.level === 2 ? now.sites.filter((site) => !before.sites.includes(site)) : [];
-    lines.push(`Allowed sites: ${now.sites.length ? now.sites.join(", ") : "none"}.${added.length ? ` The user allowed ${added.join(", ")}.` : ""}`);
+    lines.push(`Allowed sites: ${now.sites.length ? now.sites.join(", ") : "none yet"}.${added.length ? ` The user allowed ${added.join(", ")}.` : ""}`);
   }
   if (all ? now.credentials.length : changed("credentials")) {
     lines.push(now.credentials.length ? `Credentials: ${now.credentials.join("; ")}. Write {{name}} where the value goes in `
@@ -95,6 +97,7 @@ export function told(before, now, store, session) {
 function changes(before, now) {
   const out = [];
   const gone = (/** @type {string[]} */ a, /** @type {string[]} */ b) => a.filter((x) => !b.includes(x));
+  if (before.date !== now.date) out.push(now.date);
   if (before.level !== now.level) out.push(`Changed to ${LEVEL_NAMES[now.level]}`);
   else if (now.level === 2) {
     const added = gone(now.sites, before.sites);
