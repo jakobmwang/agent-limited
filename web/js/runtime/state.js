@@ -24,15 +24,9 @@ const NOTES_CHARS = 12_000;
 
 /** The levels by name, as the instructions name them. */
 export const LEVEL_NAMES = /** @type {Record<1 | 2 | 3, string>} */ ({ 1: "Isolated", 2: "Limited", 3: "Unlimited" });
-/** What each level allows, in a few words, after its name. */
-const LEVEL_MEANS = /** @type {Record<1 | 2 | 3, string>} */ ({
-  1: "no web; HTML files are plain reports: no scripts, styles or forms",
-  2: "the allowed sites; for another, the user is asked to allow it; HTML files are plain reports: no scripts, styles or forms",
-  3: "any public site; HTML files and web pages run their scripts",
-});
 
 /** The other sessions a session at each level may read: those at its level or more open. */
-const READABLE = /** @type {Record<1 | 2 | 3, string>} */ ({ 1: "all sessions", 2: "Limited and Unlimited sessions", 3: "Unlimited sessions" });
+const READABLE = /** @type {Record<1 | 2 | 3, string>} */ ({ 1: "Isolated, Limited and Unlimited", 2: "Limited and Unlimited", 3: "Unlimited" });
 
 /**
  * The session's state now.
@@ -65,19 +59,19 @@ export function told(before, now, store, session) {
   const label = before ? changes(before, now) : [`Settings: ${LEVEL_NAMES[now.level]}${count(Object.keys(now.files).length, "file")}`];
   const changed = (/** @type {keyof Told} */ key) => all || flat(before[key]) !== flat(now[key]);
   if (changed("date")) lines.push(`Date: ${now.date}.`);
-  if (changed("level")) lines.push(`Level: ${LEVEL_NAMES[now.level]} (${LEVEL_MEANS[now.level]}).`);
+  if (changed("level")) lines.push(`Access level: ${LEVEL_NAMES[now.level]}.`);
   if (now.level === 2 && (changed("level") || changed("sites"))) {
     const added = before && before.level === 2 ? now.sites.filter((site) => !before.sites.includes(site)) : [];
     lines.push(`Allowed sites: ${now.sites.length ? now.sites.join(", ") : "none yet"}.${added.length ? ` The user allowed ${added.join(", ")}.` : ""}`);
   }
   if (all ? now.credentials.length : changed("credentials")) {
-    lines.push(now.credentials.length ? `Credentials: ${now.credentials.join("; ")}. Write {{name}} where the value goes in `
-      + "a request to that address; it is put in after the request leaves the sandbox, so you never see it."
+    lines.push(now.credentials.length ? `Credentials:\n${now.credentials.map((c) => `- ${c}`).join("\n")}\nUse \`{{name}}\` in `
+      + "place of the credential value in a request to a listed host. The value is filled in after the request leaves the sandbox, so you never see it."
       : "Credentials: none.");
   }
   // a session reads the sessions at its own level or more open: nothing reaches a session that could send it further out
   if (changed("others") || (now.others && changed("level"))) {
-    lines.push(now.others ? `Other sessions: on (readable: ${READABLE[now.level]}).` : "Other sessions: off.");
+    lines.push(now.others ? `Reading other sessions: on. You can read sessions at these access levels: ${READABLE[now.level]}.` : "Reading other sessions: off.");
   }
   const files = store.list(session);
   if (changed("files")) {

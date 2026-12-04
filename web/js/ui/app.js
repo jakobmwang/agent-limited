@@ -173,10 +173,11 @@ const LEVELS = /** @type {const} */ ([
 ]);
 
 /**
- * What a model gets at a step, as text, as it goes to its API: the tools (JSON), then each message or item under the
- * API's own name for it (Chat Completions: system, user, assistant, tool <call id>; Responses: instructions, user,
- * assistant, reasoning, function_call <call id>, function_call_output <call id>) with what it holds: text, thinking
- * sent back, a call as its name and arguments; an image as [image], encrypted thinking as [encrypted].
+ * What a model gets at a step, as text, in the order it gets it: the system prompt, the tools (each its name and
+ * description, then its parameters), then each message or item under the API's own name for it (Chat Completions:
+ * user, assistant, tool <call id>; Responses: user, assistant, reasoning, function_call <call id>, function_call_output
+ * <call id>) with what it holds: text, thinking sent back, a call as its name and arguments; an image as [image],
+ * encrypted thinking as [encrypted].
  * @param {any} request the request as core/openai.js buildRequest makes it @param {boolean} responses
  * @param {string | null | undefined} field the field thinking is sent back in (Chat Completions)
  */
@@ -185,18 +186,26 @@ function contextText(request, responses, field) {
     : (content ?? []).map((/** @type {any} */ p) => (typeof p.text === "string" ? p.text : "[image]")).join("\n"));
   /** @param {string} name @param {unknown[]} lines */
   const block = (name, lines) => [`${name}:`, ...lines].filter((line) => typeof line === "string" && line).join("\n");
+  /** @param {any[]} tools */
+  const toolsText = (tools) => block("tools", tools.map((tool) => {
+    const f = tool.function ?? tool;
+    const required = f.parameters?.required ?? [];
+    return [`${f.name}: ${f.description}`, ...Object.entries(f.parameters?.properties ?? {}).map(([name, p]) =>
+      `  ${name} (${/** @type {any} */ (p).type ?? "any"}${required.includes(name) ? ", required" : ""}): ${/** @type {any} */ (p).description ?? ""}`)].join("\n");
+  }));
   if (responses) {
     const r = /** @type {any} */ (toResponses(request));
-    return [block("tools", [JSON.stringify(r.tools ?? [], null, 1)]), ...(r.instructions ? [block("instructions", [r.instructions])] : []),
+    return [...(r.instructions ? [block("instructions", [r.instructions])] : []), toolsText(r.tools ?? []),
       ...r.input.map((/** @type {any} */ item) => (item.type === "reasoning"
         ? block("reasoning", [...(item.summary ?? []).map((/** @type {any} */ s) => s.text), item.encrypted_content ? "[encrypted]" : ""])
         : item.type === "function_call" ? block(`function_call ${item.call_id}`, [`${item.name} ${item.arguments}`])
         : item.type === "function_call_output" ? block(`function_call_output ${item.call_id}`, [item.output])
         : block(item.role, [partText(item.content)])))].join("\n\n");
   }
-  return [block("tools", [JSON.stringify(request.tools ?? [], null, 1)]), ...request.messages.map((/** @type {any} */ m) =>
-    block(`${m.role}${m.tool_call_id ? ` ${m.tool_call_id}` : ""}`, [field && m[field], partText(m.content),
-      ...(m.tool_calls ?? []).map((/** @type {any} */ t) => `${t.function.name} ${t.function.arguments}`)]))].join("\n\n");
+  const [system, ...rest] = request.messages[0]?.role === "system" ? request.messages : [null, ...request.messages];
+  const message = (/** @type {any} */ m) => block(`${m.role}${m.tool_call_id ? ` ${m.tool_call_id}` : ""}`, [field && m[field],
+    partText(m.content), ...(m.tool_calls ?? []).map((/** @type {any} */ t) => `${t.function.name} ${t.function.arguments}`)]);
+  return [...(system ? [message(system)] : []), toolsText(request.tools ?? []), ...rest.map(message)].join("\n\n");
 }
 
 /** A file saved on the person's computer, as a download is. @param {string} name @param {Blob} blob */
@@ -572,7 +581,24 @@ class App {
     const grip = el("div", { class: "ui-grip", role: "separator", "aria-orientation": "vertical",
       title: "Resize" });
     this.#resizable(grip);
-    this.filesFold = el("h2", { class: "ui-files-title" }, "Files", el("span", { class: "ui-count" }));
+    // the session's files, and apart from them the agent's working files (tmp/), each a tab: /tmp only when there are any
+    this.filesTab = el("button", { type: "button", role: "tab", class: "ui-files-tab", "aria-selected": "true" },
+      "Files", el("span", { class: "ui-count" }));
+    this.tmpTab = el("button", { type: "button", role: "tab", class: "ui-files-tab", "aria-selected": "false" },
+      "/tmp", el("span", { class: "ui-count" }));
+    /** @type {"files" | "tmp"} */
+    this.filesView = "files";
+    this.filesTab.addEventListener("click", () => { this.filesView = "files"; this.#drawFiles(); });
+    this.tmpTab.addEventListener("click", () => { this.filesView = "tmp"; this.#drawFiles(); });
+    this.filesFold = el("div", { class: "ui-files-title", role: "tablist", "aria-label": "Files" }, this.filesTab, this.tmpTab);
+    // the arrow keys move between the tabs, as in any tab list
+    this.filesFold.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" || this.tmpTab.hidden) return;
+      event.preventDefault();
+      const to = document.activeElement === this.filesTab ? this.tmpTab : this.filesTab;
+      to.click();
+      to.focus();
+    });
     const closeFiles = el("button", { type: "button", class: "rail-toggle ui-files-close", "aria-label": "Close the files",
       title: "Close the files" }, icon("close"));
     closeFiles.addEventListener("click", () => {
@@ -1036,7 +1062,7 @@ class App {
       session.panel.resting = false;
       void this.#show(session, session.panel.shown);
     } else if (!session.panel.shown) { // the newest app the agent made runs at once (not a page it fetched)
-      const app = this.store.list().find((file) => /\.html?$/i.test(file.path) && !file.path.startsWith("fetched/"));
+      const app = this.store.list().find((file) => /\.html?$/i.test(file.path) && !file.path.startsWith("tmp/"));
       if (app) void this.#show(session, app.path);
     }
     this.#openSide(session.side ?? (!sideClosed() && Boolean(session.panel.shown) && !window.matchMedia(COVERS).matches));
@@ -2244,16 +2270,26 @@ class App {
   }
 
   #drawFiles() {
-    const files = this.store.list();
+    const all = this.store.list();
+    const tmp = all.filter((file) => file.path.startsWith("tmp/"));
+    const files = all.filter((file) => !file.path.startsWith("tmp/"));
+    if (!tmp.length) this.filesView = "files";
+    const inTmp = this.filesView === "tmp";
     /** @type {HTMLElement} */ (this.sideToggle.querySelector(".files-count")).textContent = files.length ? String(files.length) : "";
-    /** @type {HTMLElement} */ (this.filesFold.querySelector(".ui-count")).textContent = files.length ? ` (${files.length})` : "";
+    /** @type {HTMLElement} */ (this.filesTab.querySelector(".ui-count")).textContent = files.length ? ` (${files.length})` : "";
+    /** @type {HTMLElement} */ (this.tmpTab.querySelector(".ui-count")).textContent = ` (${tmp.length})`;
+    this.tmpTab.hidden = !tmp.length;
+    this.filesTab.setAttribute("aria-selected", String(!inTmp));
+    this.tmpTab.setAttribute("aria-selected", String(inTmp));
+    this.filesTab.tabIndex = inTmp ? -1 : 0; // Tab reaches the selected tab; the arrows move between them
+    this.tmpTab.tabIndex = inTmp ? 0 : -1;
     // the session's notes (NOTES.md) first: the agent always reads it
-    const ordered = [...files.filter((file) => file.path === NOTES), ...files.filter((file) => file.path !== NOTES)];
-    this.fileRows.replaceChildren(...(files.length ? ordered.map((file) => {
+    const ordered = inTmp ? tmp : [...files.filter((file) => file.path === NOTES), ...files.filter((file) => file.path !== NOTES)];
+    this.fileRows.replaceChildren(...(ordered.length ? ordered.map((file) => {
       const notes = file.path === NOTES;
       const open = el("button", { type: "button", class: "link-button ui-file-name", title: notes
         ? "Session notes" : `Show ${file.path}` },
-      file.path, notes ? el("span", { class: "ui-file-tag" }, "notes for this session") : null);
+      inTmp ? file.path.slice(4) : file.path, notes ? el("span", { class: "ui-file-tag" }, "notes for this session") : null);
       open.addEventListener("click", () => {
         this.session.side = true;
         this.#openSide(true);
@@ -2268,9 +2304,23 @@ class App {
         ? toast("The agent is testing this file.")
         : askDialog(document.body, { title: `Delete ${file.path}?`, confirm: "Delete",
         danger: true, onConfirm: () => this.#removeFile(this.session, file.path) }));
-      return el("li", { class: `ui-file${file.path === this.session.panel.shown ? " is-shown" : ""}` }, open,
-        el("span", { class: "ui-file-size" }, size(file.size)), download, remove);
+      const copy = inTmp ? el("button", { type: "button", class: "button button-small button-quiet ui-copy-to-files", title: "Copy to Files",
+        "data-path": file.path }, "Copy to Files") : null;
+      copy?.addEventListener("click", () => void this.#copyToFiles(this.session, file.path));
+      return el("li", { class: `ui-file${inTmp ? " ui-file-tmp" : ""}${file.path === this.session.panel.shown ? " is-shown" : ""}` }, open,
+        el("span", { class: "ui-file-size" }, size(file.size)), copy, download, remove);
     }) : [el("li", { class: "ui-note ui-files-empty" }, "No files yet")]));
+  }
+
+  /** A working file (tmp/x) copied to the session's files (x, or x (2) where x is taken). @param {Session} session @param {string} path */
+  async #copyToFiles(session, path) {
+    const file = session.id ? this.store.get(path, session.id) : null;
+    if (!file || !session.id) return;
+    const to = this.store.freePath(path.replace(/^(tmp\/)+/, ""), session.id);
+    await this.store.put(to, file.bytes.slice(0), file.type, session.id);
+    toast(`Copied to Files: ${to}`);
+    // the list was drawn again: the focus goes back to the button that was used
+    /** @type {HTMLElement | null} */ (this.fileRows.querySelector(`.ui-copy-to-files[data-path="${CSS.escape(path)}"]`))?.focus();
   }
 
   /** @param {string} path */
@@ -2282,7 +2332,8 @@ class App {
 
   /**
    * A session as a file, saved on the person's computer. "session" (JSON): what the session keeps: its settings, its
-   * model, every item (each step's and tool call's times and tokens in stats), and its files' names and sizes.
+   * model, its context (the next request as the API gets it: system prompt, tools, messages), every item (each step's
+   * and tool call's times and tokens in stats), and its files' names and sizes.
    * "context" (text): what the model gets at its next step, as it is (contextText).
    * @param {{id: string, title: string}} meta @param {"session" | "context"} kind
    */
@@ -2297,8 +2348,10 @@ class App {
       const text = contextText(this.#request(meta.id, items), c.api === "responses", configOf(c).reasoning_field);
       return save(`${base}.context.txt`, new Blob([text], { type: "text/plain" }));
     }
+    const request = this.#request(meta.id, items);
     const out = { exported_at: new Date().toISOString(), session: this.store.sessions.get(meta.id) ?? meta,
       model: { name: c.name, model: c.model, context: c.context, vision: c.vision, api: c.api ?? "chat", effort: effortOf(c)?.value ?? "" },
+      context: c.api === "responses" ? toResponses(request) : request, // the next request as the model's API gets it
       items, files: (await this.store.keptFiles(meta.id)).map(({ bytes: _, ...file }) => file) };
     save(`${base}.session.json`, new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }));
   }

@@ -55,14 +55,12 @@ export function refusal(session, address) {
   if (level < 2) return OFF;
   if (level === 2 && !siteAllowed(address.hostname, sitesFor(session))) {
     for (const listener of refusedListeners) listener(session, address.hostname.toLowerCase());
-    const sites = sitesFor(session);
-    return `${address.hostname} is not an allowed site (Limited; allowed: ${sites.length ? sites.join(", ") : "none"}). `
-      + "The user is asked to allow it above the message box; if you need it, say so and stop.";
+    return `${address.hostname} requires approval. The user has been asked to allow it. If you need this site, tell the user and stop.`;
   }
   return null;
 }
 
-const OFF = "Isolated: no web in this session. The user can change the level beside the model menu.";
+const OFF = "Web access is off at Isolated. If you need the web, ask the user to change the access level.";
 /** The requests at the relay now, by session: closing a session's web stops its own. @type {Set<{session: string, stop: AbortController}>} */
 const underway = new Set();
 

@@ -71,8 +71,8 @@ export function resultText(outcome, limit) {
   if (outcome.svgChars) notes.push(tooLarge(outcome.svgChars));
   const late = outcome.files?.pending?.size ?? 0;
   if (late) {
-    notes.push(`${late} file ${late === 1 ? "change" : "changes"} had not finished when the call ended: check the file `
-      + "before relying on it.");
+    notes.push(`${late} file ${late === 1 ? "write was" : "writes were"} still pending when the call ended. Check the files `
+      + "before using them.");
   }
   let svg = outcome.svg ? withNamespace(clean(outcome.svg) ?? "") : undefined;
   let files = outcome.files ? storedFiles(outcome.files) : undefined;
