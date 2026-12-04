@@ -282,9 +282,6 @@
   .ui-chip-open .file-chip { list-style: none; }
 }
 @layer components {
-  .ui-rail-search { width: 100%; box-sizing: border-box; margin-top: var(--space-2); padding: 6px 10px; font: inherit; font-size: 0.875rem;
-    border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--surface); color: var(--text); }
-  .ui-rail-search[hidden] { display: none; }
   /* Edit sits under the last message the person wrote; Try again beside Copy on the last answer. */
   .ui-edit-row { display: none; justify-content: flex-end; margin-top: 4px; }
   .message-user:not(:has(~ .message-user)) .ui-edit-row { display: flex; }

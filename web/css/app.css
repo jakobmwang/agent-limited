@@ -205,6 +205,9 @@
     border: 0; background: transparent; padding: 0.4375rem var(--space-3); border-radius: var(--radius-s); font-size: 0.9375rem;
   }
   .menu button:hover, .menu button:focus-visible { background: var(--hover); outline: none; }
+  .menu [aria-haspopup] .menu-go { margin-left: auto; color: var(--faint); transition: transform 120ms var(--ease); }
+  .menu [aria-expanded="true"] .menu-go { transform: rotate(90deg); }
+  .menu .menu-sub button { padding-left: calc(var(--space-3) + var(--space-3)); }
   .menu [role="menuitemradio"]::before { content: ""; width: 0.875rem; flex: none; }
   .menu [role="menuitemradio"][aria-checked="true"]::before { content: "✓"; color: var(--accent); font-weight: 700; }
   .menu [role="menuitemradio"]:first-of-type, .menu [role="menuitemradio"] + :not([role="menuitemradio"]) {

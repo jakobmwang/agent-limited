@@ -16,8 +16,9 @@ export const text = Object.freeze({
   sessionActions: "Session actions",
   rename: "Rename",
   renameLabel: "New name for the session",
-  exportSession: "Export session",
-  exportInput: "Export model input",
+  export: "Export",
+  exportSession: "Full session (JSON)",
+  exportContext: "Context only (text)",
   delete: "Delete",
   cancel: "Cancel",
 

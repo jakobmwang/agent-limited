@@ -8,19 +8,35 @@
 
 import { el } from "./dom.js";
 
-/** @typedef {[label: string, action: () => void, options?: {checked?: boolean}]} MenuEntry */
+/** @typedef {[label: string, action: (() => void) | [string, () => void][], options?: {checked?: boolean}]} MenuEntry */
 
 /**
- * A menu's list of items. An entry with `checked` is one of a set of choices (a radio item).
+ * A menu's list of items. An entry with `checked` is one of a set of choices (a radio item); an entry with a list
+ * instead of an action is a submenu: its items show under it when it is chosen.
  * @param {MenuEntry[]} entries
  */
 export function menu(entries) {
-  const list = el("div", { class: "menu", role: "menu" }, ...entries.map(([label, action, options]) => {
+  const list = el("div", { class: "menu", role: "menu" }, ...entries.flatMap(([label, action, options]) => {
+    if (Array.isArray(action)) {
+      const head = el("button", { type: "button", role: "menuitem", "aria-haspopup": "menu", "aria-expanded": "false",
+        "data-stay": true }, label, el("span", { class: "menu-go" }, "›"));
+      const sub = el("div", { class: "menu-sub", role: "menu", "aria-label": label }, ...action.map(([name, run]) => {
+        const item = el("button", { type: "button", role: "menuitem" }, name);
+        item.addEventListener("click", run);
+        return item;
+      }));
+      sub.hidden = true;
+      head.addEventListener("click", () => {
+        sub.hidden = !sub.hidden;
+        head.setAttribute("aria-expanded", String(!sub.hidden));
+      });
+      return [head, sub];
+    }
     const radio = options && "checked" in options;
     const item = el("button", { type: "button", role: radio ? "menuitemradio" : "menuitem",
       "aria-checked": radio ? String(Boolean(options?.checked)) : undefined }, label);
     item.addEventListener("click", action);
-    return item;
+    return [item];
   }));
   list.hidden = true;
   return list;
@@ -65,6 +81,8 @@ export class Menus {
       close: () => {
         list.hidden = true;
         button.setAttribute("aria-expanded", "false");
+        for (const sub of list.querySelectorAll(".menu-sub")) /** @type {HTMLElement} */ (sub).hidden = true; // closed again
+        for (const head of list.querySelectorAll("[aria-haspopup]")) head.setAttribute("aria-expanded", "false");
         if (this.open === entry) this.open = null;
         this.onClosed();
       },
@@ -86,7 +104,7 @@ export class Menus {
       button.focus();
     }, { capture: true });
     list.addEventListener("keydown", (event) => {
-      const items = /** @type {HTMLElement[]} */ ([...list.querySelectorAll("button")]);
+      const items = /** @type {HTMLElement[]} */ ([...list.querySelectorAll("button")]).filter((b) => !b.closest("[hidden]"));
       const at = items.indexOf(/** @type {HTMLElement} */ (document.activeElement));
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();

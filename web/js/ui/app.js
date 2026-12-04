@@ -172,6 +172,33 @@ const LEVELS = /** @type {const} */ ([
   { level: 3, name: "Unlimited", says: "Full web access. Apps and scripts allowed." },
 ]);
 
+/**
+ * What a model gets at a step, as text, as it goes to its API: the tools (JSON), then each message or item under the
+ * API's own name for it (Chat Completions: system, user, assistant, tool <call id>; Responses: instructions, user,
+ * assistant, reasoning, function_call <call id>, function_call_output <call id>) with what it holds: text, thinking
+ * sent back, a call as its name and arguments; an image as [image], encrypted thinking as [encrypted].
+ * @param {any} request the request as core/openai.js buildRequest makes it @param {boolean} responses
+ * @param {string | null | undefined} field the field thinking is sent back in (Chat Completions)
+ */
+function contextText(request, responses, field) {
+  const partText = (/** @type {any} */ content) => (typeof content === "string" ? content
+    : (content ?? []).map((/** @type {any} */ p) => (typeof p.text === "string" ? p.text : "[image]")).join("\n"));
+  /** @param {string} name @param {unknown[]} lines */
+  const block = (name, lines) => [`${name}:`, ...lines].filter((line) => typeof line === "string" && line).join("\n");
+  if (responses) {
+    const r = /** @type {any} */ (toResponses(request));
+    return [block("tools", [JSON.stringify(r.tools ?? [], null, 1)]), ...(r.instructions ? [block("instructions", [r.instructions])] : []),
+      ...r.input.map((/** @type {any} */ item) => (item.type === "reasoning"
+        ? block("reasoning", [...(item.summary ?? []).map((/** @type {any} */ s) => s.text), item.encrypted_content ? "[encrypted]" : ""])
+        : item.type === "function_call" ? block(`function_call ${item.call_id}`, [`${item.name} ${item.arguments}`])
+        : item.type === "function_call_output" ? block(`function_call_output ${item.call_id}`, [item.output])
+        : block(item.role, [partText(item.content)])))].join("\n\n");
+  }
+  return [block("tools", [JSON.stringify(request.tools ?? [], null, 1)]), ...request.messages.map((/** @type {any} */ m) =>
+    block(`${m.role}${m.tool_call_id ? ` ${m.tool_call_id}` : ""}`, [field && m[field], partText(m.content),
+      ...(m.tool_calls ?? []).map((/** @type {any} */ t) => `${t.function.name} ${t.function.arguments}`)]))].join("\n\n");
+}
+
 /** A file saved on the person's computer, as a download is. @param {string} name @param {Blob} blob */
 function save(name, blob) {
   const url = URL.createObjectURL(blob);
@@ -1209,6 +1236,7 @@ class App {
       const at = session.state.items.findIndex((item) => item.id === editing.id);
       const kept = editing.files;
       if (at >= 0) {
+        await this.#untold(session, session.state.items.slice(at));
         session.state.items = session.state.items.slice(0, at);
         session.state.messages = messagesOf(session.state.items);
         session.state.outcome = null;
@@ -1431,9 +1459,13 @@ class App {
       signal: controller.signal,
       prepare: (all, signal) => this.#prepare(session, all, signal),
       onItem: (item) => {
+        const before = progress.at(-1);
         progress.push(item);
         keep();
-        state.messages.push(...messagesOf([item]));
+        // a note for the message just sent stands before it, where the model gets it (as messagesOf)
+        const shown = messagesOf([item]);
+        if (item.type === "note" && before?.type === "user" && state.messages.at(-1)?.kind === "user") state.messages.splice(-1, 0, ...shown);
+        else state.messages.push(...shown);
         draw();
       },
       onUsage: (usage) => {
@@ -1532,11 +1564,21 @@ class App {
     this.#draw();
   }
 
+  /**
+   * Items taken away (an edit, Try again): a note among them is no longer in what the model gets, so the agent is told
+   * everything again at its next step (as after a compaction).
+   * @param {Session} session @param {import("../core/protocol.js").Item[]} removed
+   */
+  async #untold(session, removed) {
+    if (session.id && removed.some((item) => item.type === "note")) await this.store.setTold(session.id, null);
+  }
+
   /** The last answer written again: the turn after the last message runs anew. @param {Session} session */
   async #retry(session) {
     if (session.controller || !session.id) return;
     const at = session.state.items.findLastIndex((item) => item.type === "user");
     if (at < 0) return;
+    await this.#untold(session, session.state.items.slice(at + 1));
     session.state.items = session.state.items.slice(0, at + 1);
     session.state.messages = messagesOf(session.state.items);
     session.state.outcome = null;
@@ -2239,10 +2281,10 @@ class App {
   }
 
   /**
-   * A session as a JSON file, saved on the person's computer. "input": the request of its next step as the model's API
-   * gets it (its key aside). "session": what the session keeps: its settings, its model, every item (each step's and
-   * tool call's times and tokens in stats), and its files' names and sizes.
-   * @param {{id: string, title: string}} meta @param {"input" | "session"} kind
+   * A session as a file, saved on the person's computer. "session" (JSON): what the session keeps: its settings, its
+   * model, every item (each step's and tool call's times and tokens in stats), and its files' names and sizes.
+   * "context" (text): what the model gets at its next step, as it is (contextText).
+   * @param {{id: string, title: string}} meta @param {"session" | "context"} kind
    */
   async #export(meta, kind) {
     // as kept now (another tab may have taken a turn since), or as it is while a turn runs here
@@ -2250,13 +2292,15 @@ class App {
     const held = this.open.get(meta.id) ?? (this.session.id === meta.id ? this.session : null);
     const items = held?.controller ? held.progress ?? held.state.items : await this.store.transcript(meta.id);
     const c = this.#modelOfId(meta.id);
-    const request = this.#request(meta.id, items);
-    const out = kind === "input" ? (c.api === "responses" ? toResponses(request) : request) : {
-      exported_at: new Date().toISOString(), session: this.store.sessions.get(meta.id) ?? meta,
+    const base = meta.title.replace(/[\\/:*?"<>|]+/g, "_").trim().slice(0, 80) || "session";
+    if (kind === "context") {
+      const text = contextText(this.#request(meta.id, items), c.api === "responses", configOf(c).reasoning_field);
+      return save(`${base}.context.txt`, new Blob([text], { type: "text/plain" }));
+    }
+    const out = { exported_at: new Date().toISOString(), session: this.store.sessions.get(meta.id) ?? meta,
       model: { name: c.name, model: c.model, context: c.context, vision: c.vision, api: c.api ?? "chat", effort: effortOf(c)?.value ?? "" },
       items, files: (await this.store.keptFiles(meta.id)).map(({ bytes: _, ...file }) => file) };
-    const name = `${meta.title.replace(/[\\/:*?"<>|]+/g, "_").trim().slice(0, 80) || "session"}.${kind === "input" ? "model-input" : "session"}.json`;
-    save(name, new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }));
+    save(`${base}.session.json`, new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }));
   }
 
   /** The bar above the app: what the session shown shows, and its app's errors. */

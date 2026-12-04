@@ -76,7 +76,8 @@ export function outcomeOf(turn) {
 }
 
 /**
- * Saved items as messages: tool results are shown with the call they answer.
+ * Saved items as messages: tool results are shown with the call they answer; a note made for the person's message
+ * before it stands before that message, where the model gets it (core/openai.js).
  * @param {Item[]} items
  * @returns {Message[]}
  */
@@ -85,11 +86,13 @@ export function messagesOf(items) {
   const messages = [];
   /** @type {Map<string, ToolView>} */
   const calls = new Map();
-  for (const item of items) {
+  items.forEach((item, i) => {
     if (item.type === "user") {
       messages.push({ kind: "user", id: item.id, text: item.text, files: item.files ?? [], images: item.images ?? [] });
     } else if (item.type === "note") {
-      messages.push({ kind: "note", id: item.id, text: item.text, label: item.label });
+      const note = /** @type {NoteMessage} */ ({ kind: "note", id: item.id, text: item.text, label: item.label });
+      if (items[i - 1]?.type === "user" && messages.at(-1)?.kind === "user") messages.splice(-1, 0, note);
+      else messages.push(note);
     } else if (item.type === "compaction") {
       messages.push({ kind: "compaction", id: item.id, summary: item.summary, tokensBefore: item.tokens_before ?? 0,
         auto: Boolean(item.auto) });
@@ -100,7 +103,7 @@ export function messagesOf(items) {
       if (call) call.result = { content: item.content, isError: item.is_error, ...(item.display ? { display: item.display } : {}),
         ...(item.images?.length ? { images: item.images } : {}) };
     }
-  }
+  });
   return messages;
 }
 

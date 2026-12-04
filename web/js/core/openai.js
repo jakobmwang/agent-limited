@@ -84,9 +84,12 @@ export function buildRequest({ model, system, items, tools, maxTokens, reasoning
     if (items[i].type === "assistant") n++;
   }
   const shown = (/** @type {number} */ i) => vision && after[i] < IMAGE_STEPS;
+  let userAt = 0; // where the last person's message begins in the message it went into (consecutive ones are one)
   /** The person's message at items[i], with its images while they are shown. @param {number} i */
   const pushUser = (i) => {
     const item = /** @type {import("./protocol.js").UserItem} */ (items[i]);
+    const before = messages.at(-1);
+    userAt = before?.role === "user" ? parts(before.content).length : 0;
     const text = userText(item);
     const pictures = item.images ?? [];
     if (pictures.length && shown(i)) push({ role: "user", content: [{ type: "text", text }, ...shownParts(pictures)] });
@@ -115,11 +118,13 @@ export function buildRequest({ model, system, items, tools, maxTokens, reasoning
     const item = items[i];
     if (item.type === "note") {
       flush();
-      // before the person's message it answers to (told when that message was sent), else on its own
+      // just before the person's message it answers to (told when that message was sent), else on its own
       const note = { role: "user", content: `[Environment] ${item.text}` };
       const last = messages.at(-1);
-      if (last?.role === "user" && items[i - 1]?.type === "user") last.content = [...parts(note.content), ...parts(last.content)];
-      else push(note);
+      if (last?.role === "user" && items[i - 1]?.type === "user") {
+        const all = parts(last.content);
+        last.content = [...all.slice(0, userAt), ...parts(note.content), ...all.slice(userAt)];
+      } else push(note);
     } else if (item.type === "user") {
       flush();
       pushUser(i);

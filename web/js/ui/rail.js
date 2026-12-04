@@ -19,7 +19,7 @@ const PERIOD_NAMES = { today: text.periodToday, yesterday: text.periodYesterday,
 export class RailView {
   /**
    * @param {{onOpen: (sessionId: string | null) => void, onRename: (sessionId: string, title: string) => Promise<boolean>,
-   *          onDelete: (session: Session) => void, onExport: (session: Session, kind: "input" | "session") => void,
+   *          onDelete: (session: Session) => void, onExport: (session: Session, kind: "session" | "context") => void,
    *          menus: Menus}} options
    */
   constructor({ onOpen, onRename, onDelete, onExport, menus }) {
@@ -44,15 +44,8 @@ export class RailView {
       }
     });
     this.list = el("nav", { class: "rail-sessions", "aria-label": text.sessions });
-    this.query = "";
-    this.search = /** @type {HTMLInputElement} */ (el("input", { type: "search", class: "ui-rail-search",
-      placeholder: "Search sessions", "aria-label": "Search sessions" }));
-    this.search.addEventListener("input", () => {
-      this.query = this.search.value.trim().toLowerCase();
-      this.#drawList();
-    });
     this.element = el("div", { class: "rail-inner" },
-      el("div", { class: "rail-top" }, brand(), newSession, this.search),
+      el("div", { class: "rail-top" }, brand(), newSession),
       this.list);
   }
 
@@ -94,17 +87,11 @@ export class RailView {
   }
 
   #drawList() {
-    this.search.hidden = this.sessions.length < 4 && !this.query; // a few sessions need no search
     if (!this.sessions.length) {
       this.list.replaceChildren(el("p", { class: "rail-empty" }, text.noSessions));
       return;
     }
-    const shown = this.query ? this.sessions.filter((session) => session.title.toLowerCase().includes(this.query)) : this.sessions;
-    if (!shown.length) {
-      this.list.replaceChildren(el("p", { class: "rail-empty" }, "No matches"));
-      return;
-    }
-    const groups = groupByDate(shown, new Date());
+    const groups = groupByDate(this.sessions, new Date());
     this.list.replaceChildren(...groups.map(({ period, sessions }) => {
       const id = `period-${period}`;
       return el("section", { class: "rail-group", "aria-labelledby": id },
@@ -131,8 +118,7 @@ export class RailView {
         this.renaming = session.id;
         this.#draw();
       }],
-      [text.exportSession, () => this.onExport(session, "session")],
-      [text.exportInput, () => this.onExport(session, "input")],
+      [text.export, [[text.exportSession, () => this.onExport(session, "session")], [text.exportContext, () => this.onExport(session, "context")]]],
       [text.delete, () => this.onDelete(session)],
     ]);
     this.menus.wire(button, actions);

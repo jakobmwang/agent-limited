@@ -133,9 +133,9 @@ export class Store {
   /** This tab's copy of a session's record, as the database has it now (another tab may have changed it). @param {string} id */
   async refresh(id) {
     const saved = await done(this.db.transaction("sessions").objectStore("sessions").get(id));
-    if (!saved || !this.sessions.has(id)) return;
+    if (!saved || !this.sessions.has(id) || JSON.stringify(saved) === JSON.stringify(this.sessions.get(id))) return;
     this.sessions.set(id, saved);
-    this.onSessions();
+    this.onSessions(); // drawn again only when it changed (a redraw takes the focus from the list)
   }
 
   /**
